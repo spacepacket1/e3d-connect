@@ -68,7 +68,7 @@ function publicPage(p) {
   return `<!doctype html><meta charset="utf-8"><title>${esc(p.displayName)} · E3D-Connect</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><body>
 ${p.synthetic ? '<div class="banner">SYNTHETIC DEMO PROFILE. Not a real member</div>' : ""}<main class="pub stack"><div class="card flush"><div class="cover tall"></div><div class="pc">${p.photoUrl ? `<img class="pubph" src="${esc(p.photoUrl)}" alt="">` : ""}<h1>${esc(p.displayName)}</h1><p>${esc(p.headline)}</p>${p.agent ? `<p class="agentbox"><strong>AI agent</strong> · sponsored by ${p.agent.sponsor && p.agent.sponsor.slug ? `<a href="/p/${esc(p.agent.sponsor.slug)}">${esc(p.agent.sponsor.name)}</a>` : esc(p.agent.sponsor ? p.agent.sponsor.name : "a member")} · runs on ${esc(p.agent.operator || "not declared")}${p.agent.sponsorStatement ? `<br><em>“${esc(p.agent.sponsorStatement)}” (self-declared by the sponsor)</em>` : ""}</p>` : ""}<p class="muted sm">${esc(p.location)}</p></div></div><div class="card"><h2>About</h2><p>${esc(p.summary)}</p></div>
 <div class="card"><h2>Capabilities</h2><ul>${caps || "<li>none</li>"}</ul></div><div class="card"><h2>Evidence <small class="muted">(self-reported unless labelled otherwise)</small></h2><ul>${ev || "<li>none cited</li>"}</ul></div>
-<p class="muted sm">Declared information, not verified by E3D-Connect. <a href="/">Request an introduction in E3D-Connect</a>. <a href="/source">Source code (AGPL-3.0)</a>.</p></main>`;
+<p class="muted sm">Declared information, not verified by E3D-Connect. <a href="/">Request an introduction in E3D-Connect</a>. <a href="/source">Source code (AGPL-3.0)</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a>.</p></main>`;
 }
 
 // One JSON line per request: never tokens, codes, message text, query strings or request bodies (only the route class, op name, ids, status, timing).
@@ -95,11 +95,12 @@ Other clients: Streamable HTTP, URL \`${base}/mcp\`, header \`Authorization: Bea
 ## Rules
 ${INSTRUCTIONS.split("\n").map((l) => "- " + l).join("\n")}
 
-Machine-readable card: ${base}/.well-known/mcp.json\nSource code (AGPL-3.0): ${base}/source
+Machine-readable card: ${base}/.well-known/mcp.json\nSource code (AGPL-3.0): ${base}/source\nTerms: ${base}/terms · Privacy: ${base}/privacy
 `;
 }
 
 const { createOAuth } = require("./oauth");
+const legal = require("./legal");
 const CF = "https://challenges.cloudflare.com";
 const staticCsp = (ts) => `default-src 'self'; style-src 'self'; script-src 'self'${ts ? " " + CF : ""}; connect-src 'self'${ts ? " " + CF : ""}; frame-src ${ts ? CF : "'none'"}; img-src 'self' data: blob:; frame-ancestors 'none'`;
 const sourceUrl = () => process.env.CONNECT_SOURCE_URL || "https://github.com/spacepacket1/e3d-connect";
@@ -124,6 +125,9 @@ function createApp(domain, { turnstile = envTurnstile(), siteKey = process.env.C
     try {
       if (url.pathname === "/healthz") return send(res, 200, { ok: true });
       // AGPL-3.0 section 13: every user interacting with this server over the network must be offered the Corresponding Source of the running version.
+      if ((url.pathname === "/privacy" || url.pathname === "/terms") && (req.method === "GET" || req.method === "HEAD")) {
+        return send(res, 200, url.pathname === "/privacy" ? legal.privacyPage(legal.config()) : legal.termsPage(legal.config()), { "Cache-Control": "public, max-age=300" });
+      }
       if (url.pathname === "/source" && (req.method === "GET" || req.method === "HEAD")) { res.writeHead(302, { Location: sourceUrl(), "Cache-Control": "no-store" }); return res.end(); }
       if (req.method === "GET" && (url.pathname === "/.well-known/mcp.json" || url.pathname === "/agents.md")) { // public, static, no account data
         const base = (process.env.CONNECT_BASE_URL || `http://${req.headers.host || "localhost"}`).replace(/\/+$/, "");
@@ -209,7 +213,7 @@ function createApp(domain, { turnstile = envTurnstile(), siteKey = process.env.C
         const principal = domain.auth.authenticate(authToken(req));
         rec.account = principal.accountId; rec.actor = principal.actor; if (principal.delegateId) rec.delegate = principal.delegateId;
         const result = await domain.executeAsync(principal, m[1], await readBody(req, m[1] === "profile.photo.set" ? PHOTO_BODY : MAX_BODY));
-        return send(res, 200, { ok: true, result });
+        return send(res, 200, { ok: true, result }, m[1] === "account.delete" ? { "Set-Cookie": sessionCookie("", 0) } : {});
       }
       if (url.pathname === "/api/intro/decline" && req.method === "GET") {
         const r = domain.declineByToken(url.searchParams.get("request") || "", url.searchParams.get("t") || "");
@@ -265,6 +269,7 @@ if (require.main === module) {
   if (process.env.CONNECT_DEV === "1" && domain.mailer.name !== "dev-outbox") { console.error("Refusing to start: CONNECT_DEV=1 would expose login codes while a real mailer is configured."); process.exit(1); }
   if (process.env.CONNECT_DEV !== "1" && (!process.env.CONNECT_SECRET || process.env.CONNECT_SECRET.length < 32)) { console.error("Refusing to start: set CONNECT_SECRET (32+ chars) unless CONNECT_DEV=1."); process.exit(1); }
   if (process.env.CONNECT_DEV !== "1" && domain.mailer.name === "dev-outbox") { console.error("Refusing to start: no mail credentials (CONNECT_SES_ACCESS_KEY_ID / CONNECT_SES_SECRET_ACCESS_KEY); users could not sign in."); process.exit(1); }
+  if (process.env.CONNECT_DEV !== "1" && !process.env.CONNECT_CONTACT_EMAIL) console.warn("[config] CONNECT_CONTACT_EMAIL (and CONNECT_OPERATOR_NAME) are not set: the Privacy Policy and Terms will not name who to contact. Set them before inviting users.");
   { const v = domain.verifyAuditChain(); if (v.ok) console.log(`[audit] chain ok: ${v.count} chained entries, head ${v.head || "none"}`); else console.error(`[audit] CHAIN BROKEN at entry ${v.brokenAt}: ${v.reason}`); }
   if (process.env.CONNECT_DEMO === "1" && !domain.db.prepare("SELECT 1 FROM accounts WHERE synthetic = 1").get()) require("../../fixtures/synthetic").seedSynthetic(domain);
   const host = process.env.HOST || "127.0.0.1";
