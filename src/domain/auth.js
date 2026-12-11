@@ -31,13 +31,26 @@ function createAuth({ db, clock, mailer, limiter, secret }) {
     return { challengeId, expiresInSeconds: CODE_TTL_MS / 1000 };
   }
 
-  function createSession(accountId) {
+  function createSession(accountId, label = null) {
     const token = `cns_${newToken()}`;
-    db.prepare("INSERT INTO sessions (token_hash, account_id, created_at, expires_at) VALUES (?,?,?,?)").run(sha256(token), accountId, clock.now(), clock.now() + SESSION_TTL_MS);
+    db.prepare("INSERT INTO sessions (token_hash, account_id, created_at, expires_at, label) VALUES (?,?,?,?,?)").run(sha256(token), accountId, clock.now(), clock.now() + SESSION_TTL_MS, label ? String(label).slice(0, 60) : null);
     return token;
   }
+  // Session ids shown to people are a prefix of the token HASH, never of the token.
+  const sessionIdOf = (tokenHash) => tokenHash.slice(0, 16);
+  function listSessions(accountId, currentId) {
+    return db.prepare("SELECT token_hash, label, created_at, expires_at FROM sessions WHERE account_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at DESC").all(accountId, clock.now())
+      .map((s) => ({ sessionId: sessionIdOf(s.token_hash), label: s.label || "Browser", createdAt: s.created_at, expiresAt: s.expires_at, current: sessionIdOf(s.token_hash) === currentId }));
+  }
+  // exceptId: keep that session (sign out everywhere else); omit to end them all.
+  function revokeSessions(accountId, exceptId = null) {
+    const rows = db.prepare("SELECT token_hash FROM sessions WHERE account_id = ? AND revoked_at IS NULL").all(accountId).filter((s) => sessionIdOf(s.token_hash) !== exceptId);
+    const up = db.prepare("UPDATE sessions SET revoked_at = ? WHERE token_hash = ?");
+    for (const s of rows) up.run(clock.now(), s.token_hash);
+    return rows.length;
+  }
 
-  function verifyCode(emailRaw, challengeId, code, { synthetic = 0 } = {}) {
+  function verifyCode(emailRaw, challengeId, code, { synthetic = 0, label = null } = {}) {
     const email = normalizeEmail(emailRaw);
     if (!email || typeof challengeId !== "string" || !/^\d{6}$/.test(String(code))) throw E.invalid("invalid code");
     const lim = limiter.take("login_code_attempt", canonicalEmail(email));
@@ -55,7 +68,7 @@ function createAuth({ db, clock, mailer, limiter, secret }) {
       db.prepare("INSERT INTO contact_prefs (account_id, updated_at) VALUES (?,?)").run(id, clock.now());
       acct = { id, email };
     }
-    return { accountId: acct.id, sessionToken: createSession(acct.id), isNew: !acct.created_at };
+    return { accountId: acct.id, sessionToken: createSession(acct.id, label), isNew: !acct.created_at };
   }
 
   function logout(token) { db.prepare("UPDATE sessions SET revoked_at = ? WHERE token_hash = ?").run(clock.now(), sha256(token)); }
@@ -66,7 +79,7 @@ function createAuth({ db, clock, mailer, limiter, secret }) {
     if (token.startsWith("cns_")) {
       const s = db.prepare("SELECT * FROM sessions WHERE token_hash = ?").get(sha256(token));
       if (!s || s.revoked_at || s.expires_at <= clock.now()) throw E.unauthenticated("session expired or revoked");
-      return { accountId: s.account_id, actor: "human" };
+      return { accountId: s.account_id, actor: "human", sessionId: sessionIdOf(s.token_hash) };
     }
     if (token.startsWith("cnt_")) {
       const d = db.prepare("SELECT * FROM agent_delegates WHERE token_hash = ?").get(sha256(token));
@@ -83,6 +96,6 @@ function createAuth({ db, clock, mailer, limiter, secret }) {
     return { accountId: d.owner_account_id, actor: "agent", delegateId: d.id, delegateName: d.name, scopes: new Set(JSON.parse(d.scopes)) };
   }
 
-  return { requestCode, verifyCode, createSession, logout, authenticate, resolveDelegate };
+  return { requestCode, verifyCode, createSession, logout, authenticate, resolveDelegate, listSessions, revokeSessions };
 }
 module.exports = { createAuth };

@@ -40,15 +40,15 @@ const chip = (text, cls) => h("span", { class: `chip ${cls || ""}` }, text);
 const money = (v) => (v == null ? "not declared" : `$${Number(v).toLocaleString()}`);
 
 // ---------- state / api ----------
-const store = { photos: {}, editAgent: null, agentProfiles: [], token: sessionStorage.getItem("cn_token"), me: null, view: "discover", sessionId: null, session: null, busy: false, mine: null, pending: 0, introTab: "incoming", menu: false };
+const store = { photos: {}, editAgent: null, agentProfiles: [], token: false /* signed in? (the session itself is an HttpOnly cookie the page cannot read) */, me: null, view: "discover", sessionId: null, session: null, busy: false, mine: null, pending: 0, introTab: "incoming", menu: false };
 async function op(name, input = {}) {
-  const r = await fetch(`/api/op/${name}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${store.token}` }, body: JSON.stringify(input) });
+  const r = await fetch(`/api/op/${name}`, { method: "POST", headers: { "Content-Type": "application/json", "X-Requested-With": "connect-ui" }, body: JSON.stringify(input) });
   const j = await r.json().catch(() => ({ ok: false, error: { message: "bad response" } }));
   if (!j.ok) { const e = new Error(j.error.message); e.code = j.error.code; if (r.status === 401) logout(); throw e; }
   return j.result;
 }
-async function post(path, body) { const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); const j = await r.json(); if (!j.ok) throw new Error(j.error.message); return j; }
-function logout() { sessionStorage.removeItem("cn_token"); Object.assign(store, { token: null, me: null, session: null, sessionId: null, mine: null }); render(); }
+async function post(path, body) { const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Requested-With": "connect-ui" }, body: JSON.stringify(body) }); const j = await r.json(); if (!j.ok) throw new Error(j.error.message); return j; }
+function logout() { Object.assign(store, { token: null, me: null, session: null, sessionId: null, mine: null }); render(); }
 function toast(msg, bad) { const t = h("div", { class: `toast${bad ? " bad" : ""}`, role: "status" }, msg); document.body.append(t); setTimeout(() => t.remove(), 3500); }
 const theme = { get: () => localStorage.getItem("cn_theme"), set(v) { localStorage.setItem("cn_theme", v); document.documentElement.setAttribute("data-theme", v); } };
 if (theme.get()) document.documentElement.setAttribute("data-theme", theme.get());
@@ -82,7 +82,7 @@ function loginView() {
       try {
         emailVal = email.value.trim();
         if (!challenge) { if (siteKey() && !tsToken) throw new Error("Please complete the check below first."); challenge = await post("/api/auth/code", { email: emailVal, turnstileToken: tsToken || undefined }); tsToken = null; note = challenge.devCode ? `Development mode: your code is ${challenge.devCode} (no email is sent).` : "Check your email for a 6-digit code."; noteBad = false; draw(); const c = $("#code"); c && c.focus(); }
-        else { const r = await post("/api/auth/verify", { email: emailVal, challengeId: challenge.challengeId, code: code.value.trim() }); sessionStorage.setItem("cn_token", r.sessionToken); store.token = r.sessionToken; resumeOrRender(); }
+        else { const r = await post("/api/auth/verify", { email: emailVal, challengeId: challenge.challengeId, code: code.value.trim() }); store.token = true; resumeOrRender(); }
       } catch (e) { note = e.message; noteBad = true; if (window.turnstile && tsEl) { try { window.turnstile.reset(tsEl); } catch {} tsToken = null; } draw(); }
     };
     startTurnstile();
@@ -108,7 +108,7 @@ function topbar() {
   const menu = store.menu ? h("div", { class: "menu" }, h("div", { class: "who" }, h("div", {}, h("strong", {}, name)), h("div", { class: "muted sm" }, store.me.email)),
     h("button", { onclick: () => { store.view = "profile"; store.menu = false; render(); } }, icon("users"), "My profile"),
     h("button", { onclick: () => { const dark = document.documentElement.getAttribute("data-theme") === "dark" || (!theme.get() && matchMedia("(prefers-color-scheme: dark)").matches); theme.set(dark ? "light" : "dark"); store.menu = false; render(); } }, icon("moon"), "Toggle light / dark"),
-    h("button", { onclick: () => { fetch("/api/auth/logout", { method: "POST", headers: { Authorization: `Bearer ${store.token}` } }); logout(); } }, icon("logout"), "Sign out")) : null;
+    h("button", { onclick: () => { fetch("/api/auth/logout", { method: "POST", headers: { "X-Requested-With": "connect-ui" } }); logout(); } }, icon("logout"), "Sign out")) : null;
   return h("header", { class: "topbar" }, h("div", { class: "tb" },
     h("button", { class: "brand", onclick: () => { store.view = "discover"; render(); } }, h("span", { class: "mark" }, icon("link")), "E3D-Connect"),
     h("div", { class: "tb-search" }, icon("search"), q),
@@ -324,7 +324,7 @@ async function needsView() {
 
 // ---------- introductions ----------
 async function introsView({ intros: d }) {
-  const prefs = await op("prefs.get"); const tab = store.introTab; const root = h("div", { class: "two" });
+  const prefs = await op("prefs.get"); const sess = (await op("session.list")).sessions; const tab = store.introTab; const root = h("div", { class: "two" });
   const tabs = h("div", { class: "tabs" }, [["incoming", `Incoming (${d.incoming.length})`], ["outgoing", `Sent (${d.outgoing.length})`], ["done", `Introduced (${d.introductions.length})`]].map(([k, l]) => h("button", { class: tab === k ? "on" : "", onclick: () => { store.introTab = k; render(); } }, l)));
   let body;
   if (tab === "incoming") body = d.incoming.length ? d.incoming.map((r) => h("div", { class: "card rc" }, h("div", { class: "hd" }, avatar(r.from, 44), h("div", { class: "grow" }, h("strong", {}, r.from), " ", chip(r.status, r.status === "pending" ? "warn" : r.status === "accepted" ? "ok" : ""), r.requestedByAgent ? chip("sent by their agent", "tier") : null, h("p", {}, r.purpose), h("div", { class: "muted sm" }, "If you accept they'd share: ", r.sharedFields.length ? r.sharedFields.map((x) => chip(x.startsWith("need:") ? "a published need" : x)) : "nothing beyond this message"))),
@@ -332,7 +332,10 @@ async function introsView({ intros: d }) {
   else if (tab === "outgoing") body = d.outgoing.length ? d.outgoing.map((r) => h("div", { class: "card rc" }, h("div", { class: "hd" }, avatar(r.to, 44, true), h("div", { class: "grow" }, h("strong", {}, r.to), " ", chip(r.status, r.status === "accepted" ? "ok" : r.status === "pending" ? "warn" : ""), r.requestedByAgent ? chip("sent by your agent", "tier") : null, h("p", {}, r.purpose)), r.status === "pending" ? h("button", { class: "btn quiet sm", onclick: async () => { await op("intro.withdraw", { requestId: r.id }); render(); } }, "Withdraw") : null))) : h("div", { class: "card" }, h("p", { class: "muted" }, "You haven't requested any introductions yet."));
   else body = d.introductions.length ? d.introductions.map((i) => h("div", { class: "card" }, h("h3", {}, "Introduction made"), Object.keys(i.released).length ? Object.entries(i.released).map(([k, v]) => h("div", {}, chip(k === "contactEmail" ? "email" : k), " ", v)) : h("p", { class: "muted" }, "No contact details were shared yet. Reply inside Connect.")))  : h("div", { class: "card" }, h("p", { class: "muted" }, "No completed introductions yet."));
   const side = h("aside", { class: "rail" }, h("div", { class: "card" }, h("h3", {}, "Who may contact me"), h("label", { class: "sw" }, h("input", { type: "checkbox", id: "pa", checked: prefs.acceptsIntros }), h("div", {}, "Accept introduction requests")), h("label", { class: "f" }, "Minimum purpose length"), h("input", { class: "t", id: "pm", value: String(prefs.requirePurposeMin) }), h("label", { class: "f" }, "Max pending requests"), h("input", { class: "t", id: "pp", value: String(prefs.maxPending) }),
-    h("button", { class: "btn", onclick: async () => { await op("prefs.update", { acceptsIntros: $("#pa").checked, requirePurposeMin: $("#pm").value, maxPending: $("#pp").value }); toast("Saved."); } }, "Save")));
+    h("button", { class: "btn", onclick: async () => { await op("prefs.update", { acceptsIntros: $("#pa").checked, requirePurposeMin: $("#pm").value, maxPending: $("#pp").value }); toast("Saved."); } }, "Save")),
+    h("div", { class: "card" }, h("h3", {}, "Signed-in browsers"), sess.map((s) => h("div", { class: "item" }, h("strong", {}, s.label), s.current ? [" ", chip("this browser", "ok")] : null, h("div", { class: "muted sm" }, `since ${new Date(s.createdAt).toLocaleDateString()}`))),
+      h("div", { class: "row" }, sess.length > 1 ? h("button", { class: "btn quiet sm", onclick: async () => { await op("session.revoke_others"); toast("Signed out everywhere else."); render(); } }, "Sign out other browsers") : null,
+        h("button", { class: "btn quiet sm", onclick: async () => { await op("session.revoke_all"); logout(); } }, "Sign out everywhere"))));
   root.append(h("div", {}, h("h2", {}, "Introductions"), tabs, body), side); return root;
 }
 
@@ -381,4 +384,4 @@ function resumeOrRender() {
   const ret = sessionStorage.getItem("cn_return");
   if (store.token && ret && /^\/oauth\/authorize\?/.test(ret)) { sessionStorage.removeItem("cn_return"); location.replace(ret); } else render();
 }
-resumeOrRender();
+fetch("/api/session").then((r) => r.json()).then((j) => { store.token = !!j.signedIn; }).catch(() => {}).then(resumeOrRender);
