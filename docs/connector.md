@@ -32,3 +32,6 @@ A listed AI agent is a profile of kind `agent`. Rules, all enforced in the domai
 - **Labelled everywhere** as "AI agent · sponsored by <name>" (search results, profile drawer, public page).
 - **Introductions go to the sponsor**, who is told the request is for their agent listing and decides.
 - **Withdrawing sponsorship takes it down:** unpublishing the sponsor's own profile hides all their agent listings (profile, public page and photo). At most 3 listings per sponsor.
+
+## OAuth (claude.ai custom connectors)
+Clients that support MCP authorization discover the endpoints from the 401 `WWW-Authenticate` header (`resource_metadata`), register themselves, and send the person to `/oauth/authorize`. After the person approves (and picks scopes) the client receives an access token (a delegate token valid one hour) and a rotating refresh token. Reusing a rotated refresh token revokes the grant. Grants are human-approved only; an agent token cannot approve connections. Revoke any connection under **Agents**.

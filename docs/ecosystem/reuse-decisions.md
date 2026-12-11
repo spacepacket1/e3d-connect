@@ -23,3 +23,11 @@ Provenance of code and design adapted from other services by the same author (pr
 | Geist / Geist Mono fonts | an internal E3D service `site/fonts` (SIL OFL) | **Reuse as-is** | Licence files copied alongside | `ui/fonts/` |
 | SES v2 sender (SigV4, no SDK) | an internal E3D service `src/mailer.js` | **Adapt** | Same signing; Connect `send()` contract, recipient validation | `src/adapters/ses-mail.js` |
 | LLM interpretation | none suitable | **Build** | Plan-only: output validated by `validatePlan`; results/wording stay record-derived | `src/adapters/claude-model.js` |
+
+## Readiness work (2026-12-11)
+| Capability | Candidate | Decision | Reason | Where in Connect |
+|---|---|---|---|---|
+| SES bounce/complaint suppression, SNS signature check pinned to configured topics | an internal E3D service `delivery/sesEvents.js`, `snsVerify.js` | **Adapt** | ESM to CommonJS; repository replaced by a mailer wrapper over SQLite; topic pinning and certificate-host allow-list kept | `src/adapters/sns.js`, `suppress-mail.js` |
+| Bot check on sign-in | an internal E3D service `turnstile.js` | **Adapt** | Fail-closed verifier kept; hostname derived from `CONNECT_BASE_URL`; enabled only when keys are set | `src/adapters/turnstile.js` |
+| Tamper-evident log | hash-chained event log idea from an internal E3D service | **Build** | Needed a simple SQLite chain over the existing `audit_log` | `src/lib/auditchain.js` |
+| OAuth 2.1 server for MCP | an internal E3D service OAuth implementation (read, not copied) | **Build (smaller)** | Connect needs public clients, PKCE, registration and delegate-backed tokens only; a grant is a delegate so scopes, quotas, attribution and revocation are shared | `src/http/oauth.js` |

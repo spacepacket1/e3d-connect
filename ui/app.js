@@ -64,23 +64,34 @@ function overlay(kind, build) {
 
 // ---------- login ----------
 function loginView() {
-  let challenge = null, emailVal = "", note = "", noteBad = false;
+  let challenge = null, emailVal = "", note = "", noteBad = false, tsToken = null, tsEl = null;
   const card = h("div", { class: "card" });
+  // Optional bot check: only when the server is configured with a Turnstile site key (GET /api/config).
+  const siteKey = () => store.config && store.config.turnstileSiteKey;
+  const startTurnstile = () => {
+    if (!siteKey() || tsEl) return;
+    tsEl = h("div", { class: "ts" });
+    const render = () => window.turnstile.render(tsEl, { sitekey: siteKey(), callback: (tk) => { tsToken = tk; }, "expired-callback": () => { tsToken = null; } });
+    if (window.turnstile) return setTimeout(render, 0);
+    const s = document.createElement("script"); s.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"; s.async = true; s.onload = render; document.head.append(s);
+  };
   const draw = () => {
     const email = h("input", { class: "t", id: "email", type: "email", placeholder: "you@company.com", value: emailVal, autocomplete: "email" });
     const code = challenge ? h("input", { class: "t", id: "code", inputmode: "numeric", maxlength: "6", placeholder: "6-digit code", autocomplete: "one-time-code" }) : null;
     const go = async () => {
       try {
         emailVal = email.value.trim();
-        if (!challenge) { challenge = await post("/api/auth/code", { email: emailVal }); note = challenge.devCode ? `Development mode: your code is ${challenge.devCode} (no email is sent).` : "Check your email for a 6-digit code."; noteBad = false; draw(); const c = $("#code"); c && c.focus(); }
-        else { const r = await post("/api/auth/verify", { email: emailVal, challengeId: challenge.challengeId, code: code.value.trim() }); sessionStorage.setItem("cn_token", r.sessionToken); store.token = r.sessionToken; render(); }
-      } catch (e) { note = e.message; noteBad = true; draw(); }
+        if (!challenge) { if (siteKey() && !tsToken) throw new Error("Please complete the check below first."); challenge = await post("/api/auth/code", { email: emailVal, turnstileToken: tsToken || undefined }); tsToken = null; note = challenge.devCode ? `Development mode: your code is ${challenge.devCode} (no email is sent).` : "Check your email for a 6-digit code."; noteBad = false; draw(); const c = $("#code"); c && c.focus(); }
+        else { const r = await post("/api/auth/verify", { email: emailVal, challengeId: challenge.challengeId, code: code.value.trim() }); sessionStorage.setItem("cn_token", r.sessionToken); store.token = r.sessionToken; resumeOrRender(); }
+      } catch (e) { note = e.message; noteBad = true; if (window.turnstile && tsEl) { try { window.turnstile.reset(tsEl); } catch {} tsToken = null; } draw(); }
     };
-    mount(card, h("h2", {}, challenge ? "Enter your code" : "Sign in or create your account"), h("label", { class: "f" }, "Work email"), email,
+    startTurnstile();
+    mount(card, h("h2", {}, challenge ? "Enter your code" : "Sign in or create your account"), h("label", { class: "f" }, "Work email"), email, !challenge && tsEl ? tsEl : null,
       challenge ? [h("label", { class: "f" }, "Sign-in code"), code] : null, h("div", { class: "row" }, h("button", { class: "btn", onclick: go }, challenge ? "Continue" : "Email me a code")),
       note ? h("p", { class: noteBad ? "err" : "muted sm" }, note) : null, h("p", { class: "muted sm" }, "No wallet, token or password. Your email is never linked to any other account."));
     [email, code].forEach((i) => i && i.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); }));
   };
+  fetch("/api/config").then((r) => r.json()).then((j) => { store.config = j.config || {}; if (store.config.turnstileSiteKey) draw(); }).catch(() => {});
   draw();
   return h("div", { class: "login" },
     h("div", { class: "l" }, h("div", { class: "row" }, h("span", { class: "mark" }, icon("link")), h("strong", {}, "E3D-Connect")), h("h1", {}, "Find the right people for the work."),
@@ -365,4 +376,9 @@ async function historyView() {
   return h("div", { class: "stack" }, h("h2", {}, "Action history"), h("p", { class: "muted" }, "Everything done on your account, including by your agents and denied attempts."),
     h("div", { class: "card tl" }, history.length ? history.map((x) => h("div", { class: `ev ${x.actor === "agent" ? "agent" : ""} ${x.outcome !== "ok" ? x.outcome : ""}` }, h("strong", {}, x.op), " ", x.actor === "agent" ? chip(`agent ${x.delegateId || ""}`, "tier") : chip("you"), " ", chip(x.outcome, x.outcome === "ok" ? "ok" : "bad"), x.target ? h("span", { class: "muted sm mono" }, ` ${x.target}`) : null, h("div", { class: "muted sm" }, new Date(x.at).toLocaleString(), x.detail ? ` · ${x.detail}` : ""))) : h("p", { class: "muted" }, "Nothing yet.")));
 }
-render();
+// After sign-in, return to a pending connector approval (set by /oauth/authorize) instead of the app home.
+function resumeOrRender() {
+  const ret = sessionStorage.getItem("cn_return");
+  if (store.token && ret && /^\/oauth\/authorize\?/.test(ret)) { sessionStorage.removeItem("cn_return"); location.replace(ret); } else render();
+}
+resumeOrRender();

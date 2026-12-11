@@ -22,6 +22,14 @@ function readBody(req, max = MAX_BODY) {
     req.on("error", reject);
   });
 }
+function readForm(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks = [];
+    req.on("data", (c) => { size += c.length; if (size > 16 * 1024) { reject(new DomainError("invalid", "request body too large", { status: 413 })); req.destroy(); } else chunks.push(c); });
+    req.on("end", () => resolve(Object.fromEntries(new URLSearchParams(Buffer.concat(chunks).toString("utf8")))));
+    req.on("error", reject);
+  });
+}
 function send(res, status, body, headers = {}) {
   const isStr = typeof body === "string";
   res.writeHead(status, { "Content-Type": isStr ? "text/html; charset=utf-8" : "application/json", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store", ...headers });
@@ -66,9 +74,23 @@ Machine-readable card: ${base}/.well-known/mcp.json\nSource code (AGPL-3.0): ${b
 `;
 }
 
+const { createOAuth } = require("./oauth");
+const CF = "https://challenges.cloudflare.com";
+const staticCsp = (ts) => `default-src 'self'; style-src 'self'; script-src 'self'${ts ? " " + CF : ""}; connect-src 'self'${ts ? " " + CF : ""}; frame-src ${ts ? CF : "'none'"}; img-src 'self' data: blob:; frame-ancestors 'none'`;
 const sourceUrl = () => process.env.CONNECT_SOURCE_URL || "https://github.com/spacepacket1/e3d-connect";
 
-function createApp(domain, { dev = process.env.CONNECT_DEV === "1", demo = process.env.CONNECT_DEMO === "1", log = process.env.CONNECT_LOG === "1" ? stdoutLog : null } = {}) {
+const { createSnsVerifier, handleSesNotification } = require("../adapters/sns");
+const { createTurnstile } = require("../adapters/turnstile");
+function envTurnstile() {
+  if (!process.env.CONNECT_TURNSTILE_SECRET) return null;
+  let host; try { host = new URL(process.env.CONNECT_BASE_URL).hostname; } catch { throw new Error("CONNECT_BASE_URL is required with CONNECT_TURNSTILE_SECRET"); }
+  return createTurnstile({ secret: process.env.CONNECT_TURNSTILE_SECRET, expectedHostname: host });
+}
+const envSnsVerifier = () => createSnsVerifier({ topicArns: (process.env.CONNECT_SNS_TOPIC_ARNS || "").split(",").map((s) => s.trim()).filter(Boolean) });
+
+function createApp(domain, { turnstile = envTurnstile(), siteKey = process.env.CONNECT_TURNSTILE_SITEKEY || "", snsVerify = envSnsVerifier(), dev = process.env.CONNECT_DEV === "1", demo = process.env.CONNECT_DEMO === "1", log = process.env.CONNECT_LOG === "1" ? stdoutLog : null } = {}) {
+  const oauth = createOAuth({ domain, base: (process.env.CONNECT_BASE_URL || "http://localhost:8820").replace(/\/+$/, "") });
+  const csp = staticCsp(!!(turnstile && siteKey));
   return http.createServer(async (req, res) => {
     const t0 = Date.now(), rec = { ts: new Date(t0).toISOString(), method: req.method };
     if (log) res.on("finish", () => { try { log({ ...rec, status: res.statusCode, ms: Date.now() - t0 }); } catch { /* logging must never break a request */ } });
@@ -88,8 +110,41 @@ function createApp(domain, { dev = process.env.CONNECT_DEV === "1", demo = proce
         if (body && typeof body.method === "string") { rec.mcp = body.method.slice(0, 40); if (body.params && typeof body.params.name === "string") rec.tool = body.params.name.slice(0, 60); }
         return await handleMcp(domain, req, res, body);
       }
+      // ---- OAuth 2.1 for MCP connectors (claude.ai etc.) ----
+      if (req.method === "GET" && (url.pathname === "/.well-known/oauth-authorization-server" || url.pathname === "/.well-known/oauth-protected-resource" || url.pathname === "/.well-known/oauth-protected-resource/mcp")) {
+        return send(res, 200, url.pathname === "/.well-known/oauth-authorization-server" ? oauth.metadata() : oauth.resourceMetadata(), { "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=300" });
+      }
+      if (req.method === "POST" && url.pathname === "/oauth/register") { const r = oauth.register(await readBody(req, 16 * 1024)); return send(res, r.status, r.body); }
+      if (req.method === "POST" && url.pathname === "/oauth/token") {
+        const ct = String(req.headers["content-type"] || ""); const b = ct.includes("json") ? await readBody(req, 16 * 1024) : await readForm(req);
+        const r = oauth.token(b); return send(res, r.status, r.body, r.headers || {});
+      }
+      if (req.method === "GET" && url.pathname === "/oauth/authorize") {
+        const q = Object.fromEntries(url.searchParams); const chk = oauth.checkAuthorize(q);
+        if (chk.error) return send(res, 400, `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/style.css"><body><main class="pub"><div class="card"><h2>Cannot connect</h2><p>${esc(chk.error)}</p></div></main>`);
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "Content-Security-Policy": csp });
+        return res.end(fs.readFileSync(path.join(UI_DIR, "oauth.html")));
+      }
+      if (req.method === "GET" && url.pathname === "/api/oauth/client") { const c = oauth.publicClient(url.searchParams.get("client_id")); return send(res, c ? 200 : 404, c ? { ok: true, client: c, scopes: Object.fromEntries(Object.entries(domain.SCOPES)) } : { ok: false, error: { code: "not_found", message: "unknown client" } }); }
+      if (req.method === "POST" && url.pathname === "/api/oauth/approve") {
+        const principal = domain.auth.authenticate((req.headers.authorization || "").replace(/^Bearer\s+/i, ""));
+        rec.account = principal.accountId; rec.actor = principal.actor; rec.op = "oauth.approve";
+        return send(res, 200, { ok: true, ...oauth.approve(principal, await readBody(req, 16 * 1024)) });
+      }
+      if (req.method === "GET" && url.pathname === "/api/config") return send(res, 200, { ok: true, config: turnstile && siteKey ? { turnstileSiteKey: siteKey } : {} });
+      if (req.method === "POST" && url.pathname === "/api/ses/events") { // SES bounce/complaint notifications via SNS; trusted only after signature + topic checks
+        const r = await handleSesNotification({ mailer: domain.mailer, body: await readBody(req, 64 * 1024), verify: snsVerify });
+        rec.ses = r.action;
+        if (r.action === "needs-subscribe") console.error(`[ses] SNS subscription confirmation pending: open this URL once to confirm: ${r.subscribeUrl}`);
+        return send(res, r.status, { ok: r.status === 200, action: r.action });
+      }
       if (req.method === "POST" && url.pathname === "/api/auth/code") {
-        const b = await readBody(req); const r = await domain.auth.requestCode(b.email);
+        const b = await readBody(req);
+        if (turnstile) { // fail closed: no token, a bad token, or an unreachable verifier all refuse before any code is made or mailed
+          const v = await turnstile.verify({ token: b.turnstileToken });
+          if (!v.ok) { rec.bot = v.why; return send(res, v.unavailable ? 503 : 400, { ok: false, error: { code: v.unavailable ? "unavailable" : "invalid", message: v.unavailable ? "The bot check is unavailable. Try again shortly." : "The bot check failed. Reload the page and try again." } }); }
+        }
+        const r = await domain.auth.requestCode(b.email);
         const out = { ok: true, challengeId: r.challengeId, expiresInSeconds: r.expiresInSeconds };
         if (dev && domain.mailer.name === "dev-outbox") out.devCode = domain.mailer.last("login_code").meta.code; // development adapter only
         return send(res, 200, out);
@@ -133,7 +188,7 @@ function createApp(domain, { dev = process.env.CONNECT_DEV === "1", demo = proce
         const rel = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
         const file = path.resolve(UI_DIR, rel);
         if (file.startsWith(UI_DIR + path.sep) && fs.existsSync(file) && fs.statSync(file).isFile()) {
-          res.writeHead(200, { "Content-Type": MIME[path.extname(file)] || "application/octet-stream", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'" });
+          res.writeHead(200, { "Content-Type": MIME[path.extname(file)] || "application/octet-stream", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": csp });
           return res.end(fs.readFileSync(file));
         }
       }
@@ -165,6 +220,7 @@ if (require.main === module) {
   if (process.env.CONNECT_DEV === "1" && domain.mailer.name !== "dev-outbox") { console.error("Refusing to start: CONNECT_DEV=1 would expose login codes while a real mailer is configured."); process.exit(1); }
   if (process.env.CONNECT_DEV !== "1" && (!process.env.CONNECT_SECRET || process.env.CONNECT_SECRET.length < 32)) { console.error("Refusing to start: set CONNECT_SECRET (32+ chars) unless CONNECT_DEV=1."); process.exit(1); }
   if (process.env.CONNECT_DEV !== "1" && domain.mailer.name === "dev-outbox") { console.error("Refusing to start: no mail credentials (CONNECT_SES_ACCESS_KEY_ID / CONNECT_SES_SECRET_ACCESS_KEY); users could not sign in."); process.exit(1); }
+  { const v = domain.verifyAuditChain(); if (v.ok) console.log(`[audit] chain ok: ${v.count} chained entries, head ${v.head || "none"}`); else console.error(`[audit] CHAIN BROKEN at entry ${v.brokenAt}: ${v.reason}`); }
   if (process.env.CONNECT_DEMO === "1" && !domain.db.prepare("SELECT 1 FROM accounts WHERE synthetic = 1").get()) require("../../fixtures/synthetic").seedSynthetic(domain);
   const host = process.env.HOST || "127.0.0.1";
   createApp(domain).listen(port, host, () => console.log(`E3D-Connect listening on http://${host}:${port} (db ${dbFile}${process.env.CONNECT_DEV === "1" ? ", DEV adapters" : ""}${process.env.CONNECT_DEMO === "1" ? ", DEMO fixtures (synthetic)" : ""})`));

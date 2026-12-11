@@ -19,3 +19,19 @@ Migrations in `src/migrations/` run automatically at start.
 
 ## Running a modified version (AGPL-3.0)
 If you run a modified version for users over a network, you must offer them the Corresponding Source of **your** version (AGPL section 13). The app serves `/source`, a redirect to `CONNECT_SOURCE_URL` (default: this project's repository). Point it at your fork.
+
+## Bounces and complaints (recommended before opening sign-up)
+SES reputation depends on not mailing addresses that bounce or complain. Connect keeps a suppression list (`mail_suppressions`); addresses on it are never mailed again and the caller cannot tell.
+1. Create an SNS topic and an SES configuration set (or identity notifications) that publishes **Bounce** and **Complaint** events to it.
+2. Set `CONNECT_SNS_TOPIC_ARNS` to the topic ARN. Messages whose `TopicArn` is not listed are refused, whatever their signature.
+3. Subscribe `https://YOUR-SERVER/api/ses/events` (HTTPS). The server logs the one-time confirmation URL to stderr; open it once to confirm. Nothing is fetched automatically.
+Signatures are verified against an `sns.<region>.amazonaws.com` certificate before anything is acted on. Only permanent bounces and complaints suppress.
+
+## Bot check on sign-in
+Create a Cloudflare Turnstile widget for your hostname and set `CONNECT_TURNSTILE_SITEKEY` and `CONNECT_TURNSTILE_SECRET`. Sign-in then requires a passed check before any code is created or mailed; if the verifier is unreachable sign-in fails closed. The static-file CSP adds `challenges.cloudflare.com` only when enabled. Update your privacy notice: Cloudflare sees the visitor's request to the widget.
+
+## Audit log integrity
+`audit_log` entries are hash-chained (each row stores the previous row's hash). The server verifies the chain at start-up and logs `[audit] chain ok ... head <hash>`; record the head somewhere outside the database (it is the only way to detect deletion of the newest rows). `domain.verifyAuditChain()` re-verifies on demand.
+
+## Connecting claude.ai and other OAuth clients
+Connect is an OAuth 2.1 authorization server for its own MCP endpoint (authorization code + PKCE S256, public clients, dynamic registration at `/oauth/register`, metadata at `/.well-known/oauth-authorization-server` and `/.well-known/oauth-protected-resource`). In claude.ai add a custom connector with URL `https://YOUR-SERVER/mcp`. The person signs in, chooses scopes on a consent screen, and the grant becomes a short-lived (1 hour, refreshable) delegate named `OAuth: <app>` that appears under **Agents** and can be revoked at any time. The server must be reachable from the internet for claude.ai to connect.
