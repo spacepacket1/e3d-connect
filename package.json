@@ -2,7 +2,7 @@
   "name": "e3d-connect",
   "version": "0.1.0",
   "private": true,
-  "description": "E3D-Connect: AI-first professional network. Profile \u2192 business need \u2192 conversational discovery \u2192 evidence-backed comparison \u2192 mutually accepted introduction.",
+  "description": "E3D-Connect: AI-first professional network. Profile → business need → conversational discovery → evidence-backed comparison → mutually accepted introduction.",
   "main": "src/http/server.js",
   "scripts": {
     "start": "node src/http/server.js",
@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.15.1",
+    "@simplewebauthn/server": "^14.2.0",
     "better-sqlite3": "^13.2.0"
   },
   "license": "AGPL-3.0-only",
