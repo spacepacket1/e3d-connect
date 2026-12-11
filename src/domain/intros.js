@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use strict";
+const { appendAudit } = require("../lib/auditchain");
 // Introductions: request → recipient decision → (only on acceptance) release of agreed contact details.
 // Mutual consent: nothing private is released on request. Declines, blocks and withdrawals are recorded.
 // Owner-level quotas: adding delegates never resets them. Error detail is deliberately generic where it could leak
@@ -72,7 +73,7 @@ function createIntros({ db, clock, profiles, limiter, mailer, secret, baseUrl })
   }
 
   function audit(owner, p, op, target, outcome, detail) {
-    db.prepare("INSERT INTO audit_log (ts, owner_account_id, actor, delegate_id, op, target, outcome, detail) VALUES (?,?,?,?,?,?,?,?)").run(now(), owner, p.actor, p.delegateId || null, op, target, outcome, detail || null);
+    appendAudit(db, { ts: now(), owner, actor: p.actor, delegateId: p.delegateId, op, target, outcome, detail });
   }
 
   const view = (r, side) => {

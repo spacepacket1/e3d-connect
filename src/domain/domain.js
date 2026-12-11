@@ -16,6 +16,8 @@ const { systemClock } = require("../adapters/clock");
 const { DomainError, E } = require("./errors");
 const { SCOPES, ALL, DEFAULT_AGENT_SCOPES } = require("./scopes");
 const { createAuth } = require("./auth");
+const { appendAudit, verifyChain } = require("../lib/auditchain");
+const { withSuppression } = require("../adapters/suppress-mail");
 const { createProfiles } = require("./profiles");
 const { createPhotos } = require("./photos");
 const { createSearch } = require("./search");
@@ -23,8 +25,9 @@ const { createIntros } = require("./intros");
 
 const RATE = { inPerMTok: Number(process.env.CONNECT_RATE_IN_USD_PER_MTOK || 0), outPerMTok: Number(process.env.CONNECT_RATE_OUT_USD_PER_MTOK || 0) };
 
-function createDomain({ dbFile = ":memory:", clock = systemClock(), mailer = sesFromEnv() || createDevMailer(), model = process.env.ANTHROPIC_API_KEY ? createClaudeModel() : createDevModel(), secret = process.env.CONNECT_SECRET || "dev-only-secret-change-me", baseUrl = process.env.CONNECT_BASE_URL || "http://localhost:8820", db: provided } = {}) {
+function createDomain({ dbFile = ":memory:", clock = systemClock(), mailer: mailerIn = sesFromEnv() || createDevMailer(), model = process.env.ANTHROPIC_API_KEY ? createClaudeModel() : createDevModel(), secret = process.env.CONNECT_SECRET || "dev-only-secret-change-me", baseUrl = process.env.CONNECT_BASE_URL || "http://localhost:8820", db: provided } = {}) {
   const db = provided || openDb(dbFile);
+  const mailer = withSuppression(mailerIn, db);
   const limiter = createRateLimiter(db, () => clock.now());
   const auth = createAuth({ db, clock, mailer, limiter, secret });
   const profiles = createProfiles({ db, clock });
@@ -133,8 +136,7 @@ function createDomain({ dbFile = ":memory:", clock = systemClock(), mailer = ses
     return { queuedActionId: id };
   }
 
-  const audit = (p, op, target, outcome, detail) => db.prepare("INSERT INTO audit_log (ts, owner_account_id, actor, delegate_id, op, target, outcome, detail) VALUES (?,?,?,?,?,?,?,?)")
-    .run(clock.now(), p.accountId, p.actor, p.delegateId || null, op, target || null, outcome, detail ? String(detail).slice(0, 300) : null);
+  const audit = (p, op, target, outcome, detail) => appendAudit(db, { ts: clock.now(), owner: p.accountId, actor: p.actor, delegateId: p.delegateId, op, target, outcome, detail: detail ? String(detail).slice(0, 300) : null });
   const targetOf = (i) => i && (i.toRef || i.requestId || i.sessionId || i.profileId || i.needId || i.delegateId || null);
 
   // Authorization steps shared by execute and executeAsync. Runs BEFORE any paid model call.
@@ -217,6 +219,7 @@ function createDomain({ dbFile = ":memory:", clock = systemClock(), mailer = ses
     publicPhoto: (slug, opts) => photos.publicPhoto(slug, opts),
     declineByToken: (id, token) => intros.declineByToken(id, token, verifyToken),
     usageSummary: () => db.prepare("SELECT op, actor, platform_model, COUNT(*) n, SUM(input_tokens) in_t, SUM(output_tokens) out_t, SUM(cost_micro) cost_micro, AVG(latency_ms) avg_ms FROM usage_events GROUP BY op, actor, platform_model").all(),
+    verifyAuditChain: () => verifyChain(db),
     close: () => db.close()
   };
   return domain;

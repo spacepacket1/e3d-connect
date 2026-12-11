@@ -42,7 +42,7 @@ async function handleMcp(domain, req, res, body) {
   if (req.method !== "POST") { res.writeHead(405, { Allow: "POST" }).end(); return; }
   let principal;
   try { principal = domain.auth.authenticate((req.headers.authorization || "").replace(/^Bearer\s+/i, "")); }
-  catch (e) { res.writeHead(401, { "WWW-Authenticate": 'Bearer realm="e3d-connect"', "Content-Type": "application/json" }).end(JSON.stringify({ error: e.toJSON ? e.toJSON() : { code: "unauthenticated" } })); return; }
+  catch (e) { res.writeHead(401, { "WWW-Authenticate": `Bearer realm="e3d-connect", resource_metadata="${(process.env.CONNECT_BASE_URL || "http://localhost:8820").replace(/\/+$/, "")}/.well-known/oauth-protected-resource"`, "Content-Type": "application/json" }).end(JSON.stringify({ error: e.toJSON ? e.toJSON() : { code: "unauthenticated" } })); return; }
   const server = buildServer(domain, principal);
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on("close", () => { transport.close(); server.close(); });
