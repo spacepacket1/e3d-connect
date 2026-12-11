@@ -1,0 +1,6 @@
+E3D-Connect
+Copyright (C) the E3D-Connect contributors. Licensed under AGPL-3.0-only (see LICENSE).
+
+Third-party components
+- Geist and Geist Mono typefaces (ui/fonts): SIL Open Font License 1.1, see ui/fonts/OFL-Geist.txt and ui/fonts/OFL-GeistMono.txt.
+- Runtime dependencies (installed via npm; MIT, BSD-2-Clause, BSD-3-Clause and ISC licensed, all AGPL-compatible): @modelcontextprotocol/sdk, better-sqlite3 (bundles SQLite, public domain) and their transitive dependencies. See package-lock.json.

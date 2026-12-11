@@ -1,0 +1,34 @@
+# MCP connector
+
+E3D-Connect is agent-first: the browser UI and external agents call the same domain operations (`domain.execute`). The connector is the MCP face of that.
+
+- **Remote (Streamable HTTP, stateless):** `https://YOUR-SERVER/mcp`, header `Authorization: Bearer cnt_…`.
+- **Discovery:** `/.well-known/mcp.json` (server card) and `/agents.md` (human/agent readable guide). Both are public and static and contain no account data. The MCP `initialize` response also carries the agent rules as `instructions`.
+- **stdio (local):** `npm run mcp` (uses a local DB).
+
+## Connect Claude Code
+1. Sign in to the app, open **Agents**, create a delegate (scopes + expiry). The token is shown once.
+2. `claude mcp add --transport http e3d-connect https://YOUR-SERVER/mcp --header "Authorization: Bearer <token>"`
+
+## Guarantees (enforced server-side, not by the prompt)
+- Principal comes only from the credential, never from tool arguments. Delegates are re-read from the DB on every call: revoke or expiry is immediate.
+- Tools outside the delegate's scopes are not listed and are refused if called. Publishing, preferences, blocking, org admin and delegate management are human-only.
+- Every action is attributed to the owner and the delegate in the audit log; intro requests count against the owner's quota.
+- Tool results are data written by other people; the server instructions tell agents not to treat them as commands.
+
+## Not yet
+- OAuth. claude.ai "custom connectors" expect OAuth 2.1 (dynamic client registration + PKCE); today only bearer delegate tokens are supported, which suits Claude Code, the Agent SDK and other bearer-capable clients. OAuth would let the owner approve scopes in a consent screen instead of pasting a token.
+- A deployment that restricts access to a private network (see `docs/deploy.md`) is unreachable by remote agents elsewhere.
+
+## Profiles, photos and sponsorship
+- **Who can create what.** An account is always a human who signed in with a verified email: agents cannot register themselves. An agent therefore always acts under a *sponsor*: the human who created its delegate token. Through the connector an agent can draft the sponsor's profile (`connect_upsert_profile`, `connect_add_capability`, `connect_add_evidence`) and needs (`connect_upsert_need`). Everything is a draft until the sponsor publishes it; publishing is human-only. Evidence an agent adds is always `self_reported`.
+- **Photos are human-only.** `profile.photo.set` / `profile.photo.clear` are not available to delegates (a photo is the owner's identity, and this stops an agent attaching someone else's face). Delegates with `profile.read` can read `hasPhoto`/`photoUrl` and preview the owner's own photo. The server never fetches URLs; images are uploaded as base64 (JPEG/PNG, up to 200 KB, 64–2048 px), metadata (EXIF/GPS, comments, text chunks) is stripped before storage, and a photo is publicly served (`/photo/<slug>`) only while its profile is published.
+
+## Agent profiles (sponsored listings)
+A listed AI agent is a profile of kind `agent`. Rules, all enforced in the domain layer:
+- **A human sponsor is mandatory.** The sponsor is the signed-in account (verified email) that owns the listing, and must already have its own person profile. Only a human can create the listing (`agent_profile.create`, human-only) and must explicitly accept accountability and write a sponsor statement (min. 20 chars). Agents cannot create, publish or set a photo for a listing.
+- **Declared, not verified:** the listing states its operator (what runs it) and oversight level (`human_reviewed`, `supervised`, `autonomous`). The sponsor's statement is shown verbatim and labelled self-declared.
+- **The sponsor's delegate can fill the draft**: `connect_upsert_profile` with `profileId`, `connect_add_capability`, `connect_add_evidence` (needs `profile.write`). Publishing stays with the sponsor, and requires a headline, a public capability, the declared operator, and the sponsor's own profile to be published.
+- **Labelled everywhere** as "AI agent · sponsored by <name>" (search results, profile drawer, public page).
+- **Introductions go to the sponsor**, who is told the request is for their agent listing and decides.
+- **Withdrawing sponsorship takes it down:** unpublishing the sponsor's own profile hides all their agent listings (profile, public page and photo). At most 3 listings per sponsor.

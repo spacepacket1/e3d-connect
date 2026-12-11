@@ -1,0 +1,368 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// E3D-Connect browser UI (vanilla ES modules, no build step). Every action calls POST /api/op/<name>: the SAME domain operations
+// external agents use. This file holds no authorization logic. Dynamic text only ever goes through textContent / text nodes, and
+// no inline styles are used (CSP). Wording rule: "declared" = stated by the member, "evidence" = cited reference (self-reported
+// unless a verifier is shown), "not known yet" = missing. Nothing here is verified by E3D-Connect in v0.
+const $ = (s, el = document) => el.querySelector(s);
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") el.className = v; else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "value") el.value = v; else if (v === true) el.setAttribute(k, ""); else el.setAttribute(k, v);
+  }
+  for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  return el;
+}
+const mount = (el, ...kids) => el.replaceChildren(...kids.flat(Infinity).filter((k) => k != null && k !== false));
+const ICONS = {
+  search: '<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>', compass: '<circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>',
+  users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  brief: '<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>', bot: '<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>', lock: '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>', check: '<polyline points="20 6 9 17 4 12"/>',
+  send: '<line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>', moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>', plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
+  x: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>', star: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>', logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>'
+};
+function icon(n) { const s = document.createElement("span"); s.className = "ico"; s.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ""}</svg>`; return s; }
+function avatar(name, size = 40, sq = false, photo = null) {
+  const t = String(name || "?").replace(/\(.*?\)/g, "").trim(); const ini = t.split(/\s+/).slice(0, 2).map((w) => w[0] || "").join("").toUpperCase() || "?";
+  let hue = 0; for (const c of t) hue = (hue * 31 + c.charCodeAt(0)) % 360;
+  const a = h("span", { class: `av${sq ? " sq" : ""}`, "aria-hidden": "true" }, photo ? h("img", { src: photo, alt: "", loading: "lazy" }) : ini); a.style.setProperty("--h", String(hue)); a.style.setProperty("--s", `${size}px`); return a;
+}
+// A profile's photo: the public URL once published, else the owner's own preview (fetched lazily, human or delegate with profile.read).
+function photoOf(p) {
+  if (!p) return null; if (p.photoUrl) return p.photoUrl;
+  if (p.hasPhoto && p.isOwner) { if (store.photos[p.id] === undefined) { store.photos[p.id] = null; op("profile.photo.get", { profileId: p.id }).then((r) => { store.photos[p.id] = r.dataUrl; render(); }).catch(() => {}); } return store.photos[p.id]; }
+  return null;
+}
+const chip = (text, cls) => h("span", { class: `chip ${cls || ""}` }, text);
+const money = (v) => (v == null ? "not declared" : `$${Number(v).toLocaleString()}`);
+
+// ---------- state / api ----------
+const store = { photos: {}, editAgent: null, agentProfiles: [], token: sessionStorage.getItem("cn_token"), me: null, view: "discover", sessionId: null, session: null, busy: false, mine: null, pending: 0, introTab: "incoming", menu: false };
+async function op(name, input = {}) {
+  const r = await fetch(`/api/op/${name}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${store.token}` }, body: JSON.stringify(input) });
+  const j = await r.json().catch(() => ({ ok: false, error: { message: "bad response" } }));
+  if (!j.ok) { const e = new Error(j.error.message); e.code = j.error.code; if (r.status === 401) logout(); throw e; }
+  return j.result;
+}
+async function post(path, body) { const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); const j = await r.json(); if (!j.ok) throw new Error(j.error.message); return j; }
+function logout() { sessionStorage.removeItem("cn_token"); Object.assign(store, { token: null, me: null, session: null, sessionId: null, mine: null }); render(); }
+function toast(msg, bad) { const t = h("div", { class: `toast${bad ? " bad" : ""}`, role: "status" }, msg); document.body.append(t); setTimeout(() => t.remove(), 3500); }
+const theme = { get: () => localStorage.getItem("cn_theme"), set(v) { localStorage.setItem("cn_theme", v); document.documentElement.setAttribute("data-theme", v); } };
+if (theme.get()) document.documentElement.setAttribute("data-theme", theme.get());
+
+// ---------- overlays ----------
+function overlay(kind, build) {
+  const close = () => { scrim.remove(); document.removeEventListener("keydown", esc); };
+  const esc = (e) => { if (e.key === "Escape") close(); };
+  const body = build(close);
+  const scrim = h("div", { class: `scrim ${kind === "modal" ? "mid" : ""}`, onclick: (e) => { if (e.target === scrim) close(); } }, h("div", { class: kind === "modal" ? "modal" : "drawer", role: "dialog", "aria-modal": "true" }, body));
+  document.addEventListener("keydown", esc); document.body.append(scrim); return close;
+}
+
+// ---------- login ----------
+function loginView() {
+  let challenge = null, emailVal = "", note = "", noteBad = false;
+  const card = h("div", { class: "card" });
+  const draw = () => {
+    const email = h("input", { class: "t", id: "email", type: "email", placeholder: "you@company.com", value: emailVal, autocomplete: "email" });
+    const code = challenge ? h("input", { class: "t", id: "code", inputmode: "numeric", maxlength: "6", placeholder: "6-digit code", autocomplete: "one-time-code" }) : null;
+    const go = async () => {
+      try {
+        emailVal = email.value.trim();
+        if (!challenge) { challenge = await post("/api/auth/code", { email: emailVal }); note = challenge.devCode ? `Development mode: your code is ${challenge.devCode} (no email is sent).` : "Check your email for a 6-digit code."; noteBad = false; draw(); const c = $("#code"); c && c.focus(); }
+        else { const r = await post("/api/auth/verify", { email: emailVal, challengeId: challenge.challengeId, code: code.value.trim() }); sessionStorage.setItem("cn_token", r.sessionToken); store.token = r.sessionToken; render(); }
+      } catch (e) { note = e.message; noteBad = true; draw(); }
+    };
+    mount(card, h("h2", {}, challenge ? "Enter your code" : "Sign in or create your account"), h("label", { class: "f" }, "Work email"), email,
+      challenge ? [h("label", { class: "f" }, "Sign-in code"), code] : null, h("div", { class: "row" }, h("button", { class: "btn", onclick: go }, challenge ? "Continue" : "Email me a code")),
+      note ? h("p", { class: noteBad ? "err" : "muted sm" }, note) : null, h("p", { class: "muted sm" }, "No wallet, token or password. Your email is never linked to any other account."));
+    [email, code].forEach((i) => i && i.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); }));
+  };
+  draw();
+  return h("div", { class: "login" },
+    h("div", { class: "l" }, h("div", { class: "row" }, h("span", { class: "mark" }, icon("link")), h("strong", {}, "E3D-Connect")), h("h1", {}, "Find the right people for the work."),
+      h("p", {}, "Describe what your business needs. Compare providers by the evidence they cite, not endorsements. Both sides agree before anyone shares contact details."),
+      h("ul", {}, h("li", {}, "Conversational search that remembers your criteria and shortlist"), h("li", {}, "Every claim labelled: declared, cited evidence, or not known yet"), h("li", {}, "Introductions only when the other person accepts"), h("li", {}, "Your own AI agent can work for you, with scopes you control and can revoke"))),
+    h("div", { class: "r" }, card));
+}
+
+// ---------- shell ----------
+const NAV = [["discover", "Discover", "compass"], ["intros", "Introductions", "users"], ["needs", "Needs", "brief"], ["agents", "Agents", "bot"], ["history", "History", "clock"]];
+function topbar() {
+  const q = h("input", { placeholder: "Search for providers, e.g. “contract review automation”", "aria-label": "Search", onkeydown: (e) => { if (e.key === "Enter" && q.value.trim()) { store.view = "discover"; ask(q.value.trim()); q.value = ""; } } });
+  const name = (store.mine && store.mine[0] && store.mine[0].displayName) || (store.me && store.me.email) || "";
+  const menu = store.menu ? h("div", { class: "menu" }, h("div", { class: "who" }, h("div", {}, h("strong", {}, name)), h("div", { class: "muted sm" }, store.me.email)),
+    h("button", { onclick: () => { store.view = "profile"; store.menu = false; render(); } }, icon("users"), "My profile"),
+    h("button", { onclick: () => { const dark = document.documentElement.getAttribute("data-theme") === "dark" || (!theme.get() && matchMedia("(prefers-color-scheme: dark)").matches); theme.set(dark ? "light" : "dark"); store.menu = false; render(); } }, icon("moon"), "Toggle light / dark"),
+    h("button", { onclick: () => { fetch("/api/auth/logout", { method: "POST", headers: { Authorization: `Bearer ${store.token}` } }); logout(); } }, icon("logout"), "Sign out")) : null;
+  return h("header", { class: "topbar" }, h("div", { class: "tb" },
+    h("button", { class: "brand", onclick: () => { store.view = "discover"; render(); } }, h("span", { class: "mark" }, icon("link")), "E3D-Connect"),
+    h("div", { class: "tb-search" }, icon("search"), q),
+    h("nav", { class: "nav", "aria-label": "Main" }, NAV.map(([k, l, ic]) => h("button", { class: store.view === k ? "on" : "", onclick: () => { store.view = k; store.menu = false; render(); } }, icon(ic), h("span", { class: "lbl" }, l), k === "intros" && store.pending ? h("span", { class: "badge" }, store.pending) : null))),
+    h("div", { class: "me" }, h("button", { "aria-label": "Account menu", onclick: () => { store.menu = !store.menu; render(); } }, avatar(name, 34, false, photoOf(store.mine && store.mine[0]))), menu)));
+}
+async function render() {
+  const app = $("#app");
+  if (!store.token) { mount(app, loginView()); return; }
+  try {
+    if (!store.me) store.me = await op("account.me");
+    const [mine, intros] = await Promise.all([op("profile.mine"), op("intro.list")]);
+    store.mine = mine.profiles.filter((p) => p.kind === "person"); store.agentProfiles = mine.profiles.filter((p) => p.kind === "agent"); store.orgs = mine.organizations;
+    store.pending = intros.incoming.filter((r) => r.status === "pending").length;
+    const views = { discover: discoverView, profile: profileView, needs: needsView, intros: introsView, agents: agentsView, history: historyView };
+    const content = await views[store.view]({ intros });
+    mount(app, store.me.synthetic ? h("div", { class: "banner" }, "SYNTHETIC DEMO ACCOUNT. Every person and organization here is fictional demo data.") : null, topbar(), h("main", { class: "wrap" }, content));
+  } catch (e) { if (store.token) mount(app, topbar(), h("main", { class: "wrap" }, h("div", { class: "card" }, h("p", { class: "err" }, e.message)))); }
+}
+
+// ---------- discovery ----------
+const EXAMPLES = ["Find providers who can automate contract review for a small commercial real-estate business. Prefer relevant work evidence and a paid pilot under $5,000.", "I need a voice agent for customer support calls, budget up to $9,000", "Who can build data pipelines and dashboards, available by next month?"];
+const QUICK = ["Why did these match?", "Compare the first two", "What is still unknown?", "Shortlist the first two", "Narrow to providers available this month"];
+async function ask(prompt) {
+  if (!prompt.trim() || store.busy) return; store.busy = true; store.pendingPrompt = prompt; render();
+  try {
+    if (!store.sessionId) store.sessionId = (await op("search.start", {})).sessionId;
+    await op("search.prompt", { sessionId: store.sessionId, prompt });
+    store.session = await op("search.get", { sessionId: store.sessionId });
+  } catch (e) { toast(e.message, true); }
+  store.busy = false; store.pendingPrompt = null; await render(); window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+}
+function knownResults(s) { const m = new Map(); for (const t of s ? s.turns : []) for (const b of (t.response.blocks || [])) if (b.type === "results") for (const it of b.items) m.set(it.ref, it); return m; }
+function resultCard(it, selected, shortlistFn) {
+  const researched = it.membership === "researched_external";
+  return h("article", { class: "card rc" }, h("div", { class: "hd" }, avatar(it.name, 44, true, it.photoUrl),
+    h("div", { class: "grow" }, h("div", { class: "row" }, h("button", { class: "nm", onclick: () => openProfile(it.ref, it.name) }, it.name), h("span", { class: "rank" }, `#${it.rank}`)), h("div", { class: "muted sm" }, it.headline || ""), researched ? chip("Researched · not a member", "warn") : null, it.kind === "agent" ? chip(`AI agent · sponsored by ${it.sponsor || "a member"}`, "tier") : null),
+    h("button", { class: `btn sm ${selected ? "on" : "quiet"}`, "aria-pressed": String(selected), onclick: () => shortlistFn(it.ref, !selected) }, icon(selected ? "check" : "star"), selected ? "Shortlisted" : "Shortlist")),
+    h("div", { class: "reasons" }, it.reasons.map((r) => chip(r.text, r.basis))),
+    it.unknowns.length ? h("div", { class: "unk" }, h("b", {}, "Not known yet"), h("ul", {}, it.unknowns.map((u) => h("li", {}, u)))) : null,
+    h("div", { class: "act" }, researched ? h("span", { class: "muted sm" }, "Researched from public sources. Not a member, so it cannot receive introductions.") : [h("button", { class: "btn", onclick: () => introDialog(it) }, icon("send"), "Request introduction"), h("button", { class: "btn ghost", onclick: () => openProfile(it.ref, it.name) }, "View profile")]));
+}
+function blocks(blocksArr, selected, shortlistFn) {
+  return blocksArr.map((b) => {
+    if (b.type === "results") return b.items.map((it) => resultCard(it, selected.includes(it.ref), shortlistFn));
+    if (b.type === "comparison") return h("table", { class: "cmp" }, h("thead", {}, h("tr", {}, h("th", {}, ""), b.columns.map((c) => h("th", {}, c)))), h("tbody", {}, b.rows.map((r) => h("tr", {}, h("th", {}, r[0]), r.slice(1).map((c) => h("td", {}, String(c).split(" · ").map((line) => h("div", { class: "cl" }, line))))))));
+    if (b.type === "evidence") return b.items.map((x) => h("div", { class: "card rc" }, h("div", { class: "row" }, h("strong", {}, `#${x.rank}`), x.status !== "ok" ? chip(x.status, "warn") : null),
+      (x.evidence || []).map((e) => h("div", { class: "row" }, chip(`tier: ${e.tier.replace("_", "-")}`, "tier"), e.title, e.url ? h("a", { href: e.url, rel: "nofollow noopener", target: "_blank" }, "open") : null)), x.unknowns.map((u) => chip(`not known: ${u}`, "warn"))));
+    return null;
+  });
+}
+async function discoverView({ intros }) {
+  const s = store.session; const sel = s ? s.selected : []; const known = knownResults(s);
+  const shortlistFn = async (ref, on) => { try { await op("search.select", { sessionId: store.sessionId, ref, selected: on }); store.session = await op("search.get", { sessionId: store.sessionId }); render(); } catch (e) { toast(e.message, true); } };
+  const input = h("textarea", { class: "t", rows: "1", placeholder: s && s.turns.length ? "Ask a follow-up…" : "Describe what your business needs…", "aria-label": "Your request", onkeydown: (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); const v = input.value; input.value = ""; ask(v); } } });
+  const composer = h("div", { class: "composer" }, input, h("button", { class: "btn", disabled: store.busy, onclick: () => { const v = input.value; input.value = ""; ask(v); } }, icon("send"), store.busy ? "Working…" : s && s.turns.length ? "Send" : "Search"));
+  const center = [];
+  if (!s || !s.turns.length) {
+    center.push(h("section", { class: "card hero" }, h("h1", {}, "What does your business need?"), h("p", { class: "lead" }, "Describe it in plain language. Then keep talking: narrow it, ask why someone matched, compare, check the evidence. When you're ready, request an introduction."),
+      composer, h("div", { class: "examples" }, EXAMPLES.map((ex) => h("button", { onclick: () => ask(ex) }, ex.length > 90 ? `${ex.slice(0, 88)}…` : ex))),
+      h("p", { class: "muted sm" }, "Searches only members who chose to publish. Nothing is shared with anyone until they accept an introduction.")));
+    if (store.busy) center.push(h("div", { class: "typing" }, h("i"), h("i"), h("i"), "Searching…"));
+  } else {
+    for (const t of s.turns) {
+      center.push(h("div", { class: "msg u" }, h("div", { class: "bubble" }, t.prompt)));
+      center.push(h("div", { class: "msg" }, h("span", { class: "mark" }, icon("link")), h("div", { class: "reply" }, h("div", { class: "txt" }, t.response.text), blocks(t.response.blocks || [], sel, shortlistFn))));
+    }
+    if (store.busy) { center.push(h("div", { class: "msg u" }, h("div", { class: "bubble" }, store.pendingPrompt || ""))); center.push(h("div", { class: "typing" }, h("i"), h("i"), h("i"), "Thinking…")); }
+    center.push(h("div", { class: "dock" }, h("div", { class: "card" }, h("div", { class: "quick" }, QUICK.map((q) => h("button", { onclick: () => ask(q) }, q))), composer)));
+  }
+  const p = store.mine[0];
+  const done = completeness(p);
+  const left = h("aside", { class: "rail" }, h("div", { class: "card flush" }, h("div", { class: "cover" }), h("div", { class: "pc" }, avatar(p ? p.displayName : store.me.email, 64, false, photoOf(p)), h("div", { class: "nm" }, p ? p.displayName : "Create your profile"), h("div", { class: "muted sm" }, p && p.headline ? p.headline : "Add a headline so people know what you do"),
+    h("div", { class: "meter", role: "progressbar", "aria-valuenow": String(done.pct) }, h("i", { style: undefined })), h("div", { class: "muted sm" }, `Profile ${done.pct}% complete`), h("div", { class: "row" }, p && p.published ? chip("Published", "ok") : chip("Draft", "warn")), h("button", { class: "btn ghost sm", onclick: () => { store.view = "profile"; render(); } }, "Edit profile"))),
+    h("div", { class: "card" }, h("h3", {}, "Your needs"), needsMini()));
+  const meter = left.querySelector(".meter > i"); if (meter) meter.style.width = `${done.pct}%`;
+  const c = s ? s.criteria : {};
+  const right = h("aside", { class: "rail" }, h("div", { class: "card" }, h("h3", {}, "Search criteria"), s && (c.keywords || c.budgetMaxUsd != null || c.availableBy) ? [(c.keywords || []).map((k) => chip(k)), c.budgetMaxUsd != null ? chip(`budget ≤ ${money(c.budgetMaxUsd)}`, "declared") : null, c.availableBy ? chip(`available by ${c.availableBy}`, "declared") : null, h("p", { class: "muted sm" }, `Kept across follow-ups (v${s.criteriaVersion})`)] : h("p", { class: "muted sm" }, "Your criteria appear here and carry into every follow-up.")),
+    h("div", { class: "card" }, h("div", { class: "row" }, h("h3", { class: "grow" }, `Shortlist (${sel.length})`), s ? h("button", { class: "btn quiet sm", onclick: () => { store.sessionId = null; store.session = null; render(); } }, icon("plus"), "New search") : null),
+      sel.length ? sel.map((ref) => { const it = known.get(ref); return h("div", { class: "item" }, avatar(it ? it.name : "?", 30, true, it && it.photoUrl), h("button", { class: "btn quiet sm", onclick: () => openProfile(ref, it && it.name) }, it ? it.name : ref), h("button", { class: "x", "aria-label": "Remove", onclick: () => shortlistFn(ref, false) }, icon("x"))); }) : h("p", { class: "muted sm" }, "Star results to keep them with this search.")),
+    h("div", { class: "card" }, h("h3", {}, "How to read results"), h("p", {}, chip("declared", "declared"), " stated by the member"), h("p", {}, chip("evidence", "evidence"), " a cited reference, self-reported unless a verifier is shown"), h("p", {}, chip("not known yet", "warn"), " missing or unverified"), h("p", { class: "muted sm" }, "E3D-Connect does not verify claims in this version.")));
+  return h("div", { class: "three" }, left, h("div", {}, center), right);
+}
+function completeness(p) {
+  const items = [["Add your name and headline", !!(p && p.displayName && p.headline)], ["Write a summary", !!(p && p.summary)], ["Add a capability you offer", !!(p && p.capabilities.length)], ["Cite evidence for it", !!(p && p.evidence.length)], ["Publish your profile", !!(p && p.published)]];
+  return { items, pct: Math.round((items.filter((i) => i[1]).length / items.length) * 100) };
+}
+function needsMini() {
+  const d = store.needsCache || [];
+  return h("div", {}, d.length ? d.slice(0, 3).map((n) => h("div", { class: "item" }, h("span", {}, n.title), chip(n.status))) : h("p", { class: "muted sm" }, "No needs yet."), h("button", { class: "btn quiet sm", onclick: () => { store.view = "needs"; render(); } }, icon("plus"), "Add a need"));
+}
+
+// ---------- profile drawer + intro dialog ----------
+function openProfile(ref, nameHint) {
+  const id = String(ref).replace(/^profile:/, ""); const box = h("div", {}, h("div", { class: "card" }, h("p", { class: "muted" }, "Loading…")));
+  const close = overlay("drawer", () => box);
+  op("profile.view", { profileId: id }).then((p) => {
+    const cta = p.membership === "researched_external" ? null
+      : h("div", { class: "card row" }, h("button", { class: "btn", onclick: () => { close(); introDialog({ ref: `profile:${p.id}`, name: p.displayName }); } }, icon("send"), "Request introduction"), h("span", { class: "muted sm" }, "They decide whether to accept."));
+    mount(box, profileCard(p, { onClose: close }), h("div", { class: "card" }, h("h3", {}, "About"), h("p", {}, p.summary || "No summary.")), capsEvidence(p), cta, h("p", { class: "muted sm" }, "Declared by the member. Not verified by E3D-Connect."));
+  }).catch(() => mount(box, h("div", { class: "card" }, h("h3", {}, nameHint || "Profile"), h("p", { class: "muted" }, "This profile is no longer available."), h("button", { class: "btn quiet", onclick: () => close() }, "Close"))));
+}
+function profileCard(p, { onClose, editBtn } = {}) {
+  return h("div", { class: "card flush" }, h("div", { class: "cover tall" }), h("div", { class: "pc" }, avatar(p.displayName, 84, false, photoOf(p)), h("div", { class: "row" }, h("div", { class: "grow" }, h("div", { class: "nm" }, p.displayName), h("div", {}, p.headline || ""), h("div", { class: "muted sm" }, p.location || "")), onClose ? h("button", { class: "btn quiet sm", onclick: onClose }, icon("x"), "Close") : null, editBtn || null),
+    h("div", {}, p.membership === "researched_external" ? chip("Researched · not a member", "warn") : chip("Member", "ok"), p.kind === "agent" ? chip("AI agent", "tier") : null, p.synthetic ? chip("Synthetic demo", "warn") : null), agentBlock(p)));
+}
+const AUTONOMY_LABEL = { human_reviewed: "A human reviews its work before it is delivered", supervised: "Runs on its own, with the sponsor supervising", autonomous: "Runs autonomously" };
+function agentBlock(p) {
+  if (!p.agent) return null; const a = p.agent;
+  return h("div", { class: "agentbox" }, h("div", { class: "row" }, icon("bot"), h("strong", {}, "AI agent listing")),
+    h("div", { class: "sm" }, h("b", {}, "Sponsor: "), a.sponsor ? (a.sponsor.slug ? h("a", { href: `/p/${a.sponsor.slug}`, target: "_blank" }, a.sponsor.name) : a.sponsor.name) : "unknown"),
+    h("div", { class: "sm" }, h("b", {}, "Runs on: "), a.operator || "not declared", " · ", AUTONOMY_LABEL[a.autonomy] || "oversight not declared"),
+    a.sponsorStatement ? h("blockquote", { class: "sm" }, `“${a.sponsorStatement}” (the sponsor, who answers for this agent; self-declared)`) : null);
+}
+function capsEvidence(p, editable) {
+  return [h("div", { class: "card" }, h("h2", {}, "Capabilities"), p.capabilities.length ? p.capabilities.map((c) => h("div", { class: "item" }, h("div", { class: "grow" }, h("strong", {}, c.title), h("div", { class: "muted sm" }, c.description || ""), h("div", {}, (c.tags || []).map((t) => chip(t)), chip(`min ${money(c.minEngagementUsd)}`, "declared"), chip(`available ${c.availableFrom || "not declared"}`, "declared"), c.visibility === "private" ? chip("private", "warn") : null)),
+    editable ? h("button", { class: "x", "aria-label": "Remove", onclick: async () => { await op("capability.remove", { capabilityId: c.id }); render(); } }, icon("x")) : null)) : h("p", { class: "muted" }, "None declared.")),
+  h("div", { class: "card" }, h("h2", {}, "Evidence"), p.evidence.length ? p.evidence.map((e) => h("div", { class: "item" }, h("div", { class: "grow" }, h("strong", {}, e.title), h("div", { class: "muted sm" }, e.summary || ""), chip(`tier: ${e.tier.replace("_", "-")}`, "tier"), e.visibility === "private" ? chip("private", "warn") : null, e.url ? h("a", { href: e.url, target: "_blank", rel: "nofollow noopener" }, "open reference") : null))) : h("p", { class: "muted" }, "No evidence cited."), h("p", { class: "muted sm" }, "Self-reported unless a verifier is named."))];
+}
+function introDialog(it) {
+  overlay("modal", (close) => {
+    const purpose = h("textarea", { class: "t", placeholder: "Why are you reaching out, and what would you like to do together? (at least 20 characters)" });
+    const count = h("span", { class: "muted sm" }, "0 / 1000"); purpose.addEventListener("input", () => { count.textContent = `${purpose.value.length} / 1000`; });
+    const prof = h("input", { type: "checkbox", checked: true }), email = h("input", { type: "checkbox" }), err = h("p", { class: "err" });
+    const sw = (inp, title, sub) => h("label", { class: "sw" }, inp, h("div", {}, h("div", {}, title), h("div", { class: "muted sm" }, sub)));
+    const send = h("button", { class: "btn", onclick: async () => {
+      send.disabled = true;
+      try { await op("intro.request", { toRef: it.ref, purpose: purpose.value, sharedFields: [email.checked && "email", prof.checked && "profile"].filter(Boolean), sessionId: store.sessionId || undefined, idempotencyKey: `ui-${crypto.randomUUID()}` }); close(); toast("Introduction requested. You'll see their answer under Introductions."); render(); }
+      catch (e) { err.textContent = e.code === "cannot_send" ? "This request can't be sent right now." : e.message; send.disabled = false; } } }, icon("send"), "Send request");
+    return h("div", {}, h("div", { class: "row" }, avatar(it.name, 44, true), h("div", {}, h("h2", {}, `Request an introduction to ${it.name}`), h("p", { class: "muted sm" }, "They will see your purpose and decide whether to accept. No contact details are released unless they do."))),
+      h("label", { class: "f" }, "Purpose"), purpose, count, h("label", { class: "f" }, "If they accept, share with them"), sw(prof, "My profile page", "So they can see who you are"), sw(email, "My email address", "Leave off to keep talking inside Connect first"), err,
+      h("div", { class: "row" }, send, h("button", { class: "btn quiet", onclick: close }, "Cancel")));
+  });
+}
+
+// ---------- profile ----------
+async function profileView() {
+  const p = store.mine[0]; const root = h("div", { class: "two" }); const main = h("div", { class: "stack" });
+  const f = (id, label, val, area) => [h("label", { class: "f" }, label), area ? h("textarea", { class: "t", id, value: val || "" }) : h("input", { class: "t", id, value: val || "" })];
+  const form = h("div", { class: "card" }, h("h2", {}, p ? "Edit your profile" : "Create your professional profile"), f("dn", "Name", p && p.displayName), f("hl", "Headline (public)", p && p.headline), f("sm", "About (public)", p && p.summary, true), f("lc", "Location (public)", p && p.location), h("label", { class: "f" }, icon("lock"), " Private notes. Visible only to you"), h("textarea", { class: "t", id: "pq", value: (p && p.privateQualification) || "" }),
+    h("div", { class: "row" }, h("button", { class: "btn", onclick: async () => { try { await op("profile.upsert", { displayName: $("#dn").value, headline: $("#hl").value, summary: $("#sm").value, location: $("#lc").value, privateQualification: $("#pq").value }); toast("Saved as draft."); render(); } catch (e) { toast(e.message, true); } } }, "Save")));
+  if (p) main.append(profileCard(p, { editBtn: h("button", { class: p.published ? "btn quiet" : "btn", onclick: async () => { try { await op("profile.publish", { profileId: p.id, published: !p.published }); toast(p.published ? "Unpublished. You no longer appear in search." : "Published. Members can now find you."); render(); } catch (e) { toast(e.message, true); } } }, p.published ? "Unpublish" : "Publish profile") }));
+  if (p) main.append(photoCard(p));
+  main.append(form);
+  if (p) {
+    main.append(...capsEvidence(p, true));
+    main.append(addCapabilityCard(p));
+    main.append(addEvidenceCard(p));
+  }
+  const done = completeness(p);
+  const aside = h("aside", { class: "rail" }, h("div", { class: "card" }, h("h3", {}, "Profile strength"), h("div", { class: "meter" }, h("i")), done.items.map(([t, ok]) => h("div", { class: `check ${ok ? "done" : ""}` }, icon("check"), t)), p && p.published ? h("p", {}, h("a", { href: `/p/${p.slug}`, target: "_blank" }, "Shareable capability page")) : null));
+  aside.querySelector(".meter > i").style.width = `${done.pct}%`;
+  root.append(main, aside); return root;
+}
+
+function addCapabilityCard(p) {
+  return h("div", { class: "card" }, h("h3", {}, "Add a capability"), h("div", { class: "row" }, h("input", { class: "t", id: "ct", placeholder: "What you do, e.g. Contract review automation" }), h("input", { class: "t", id: "cd", placeholder: "Short description" })), h("input", { class: "t", id: "cg", placeholder: "Tags, comma separated" }),
+      h("div", { class: "row" }, h("input", { class: "t", id: "cm", placeholder: "Min engagement, USD (optional)" }), h("input", { class: "t", id: "ca", placeholder: "Available from YYYY-MM-DD (optional)" })), h("button", { class: "btn", onclick: async () => { try { await op("capability.add", { profileId: p.id, title: $("#ct").value, description: $("#cd").value, tags: $("#cg").value.split(",").map((x) => x.trim()).filter(Boolean), minEngagementUsd: $("#cm").value || undefined, availableFrom: $("#ca").value || undefined }); render(); } catch (e) { toast(e.message, true); } } }, icon("plus"), "Add capability"));
+}
+function addEvidenceCard(p) {
+  return h("div", { class: "card" }, h("h3", {}, "Add evidence"), h("p", { class: "muted sm" }, "Everything you add is recorded as self-reported. Independent verification does not exist yet."), h("div", { class: "row" }, h("input", { class: "t", id: "et", placeholder: "Title, e.g. Lease review pilot" }), h("input", { class: "t", id: "eu", placeholder: "https:// link (optional)" })),
+      h("button", { class: "btn", onclick: async () => { try { await op("evidence.add", { profileId: p.id, title: $("#et").value, url: $("#eu").value || undefined, capabilityId: p.capabilities[0] && p.capabilities[0].id }); render(); } catch (e) { toast(e.message, true); } } }, icon("plus"), "Add evidence"));
+}
+
+// Resize/re-encode in the browser (square crop, <=512px JPEG): this also drops EXIF; the server strips metadata again regardless.
+function resizeToJpeg(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      const s = Math.min(img.naturalWidth, img.naturalHeight), out = Math.min(512, s);
+      if (s < 64) { URL.revokeObjectURL(url); return reject(new Error("That image is too small (minimum 64 px).")); }
+      const c = document.createElement("canvas"); c.width = c.height = out;
+      const g = c.getContext("2d"); g.drawImage(img, (img.naturalWidth - s) / 2, (img.naturalHeight - s) / 2, s, s, 0, 0, out, out);
+      URL.revokeObjectURL(url);
+      c.toBlob((b) => { if (!b) return reject(new Error("Could not process that image.")); const fr = new FileReader(); fr.onload = () => resolve(String(fr.result)); fr.onerror = () => reject(new Error("Could not read that image.")); fr.readAsDataURL(b); }, "image/jpeg", 0.85);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("That file isn't an image this browser can open.")); };
+    img.src = url;
+  });
+}
+function photoCard(p) {
+  const input = h("input", { type: "file", accept: "image/jpeg,image/png,image/webp", class: "sr", id: "photofile", onchange: async () => {
+    const f = input.files && input.files[0]; if (!f) return;
+    try { const dataUrl = await resizeToJpeg(f); await op("profile.photo.set", { profileId: p.id, dataBase64: dataUrl }); delete store.photos[p.id]; toast("Photo saved."); render(); } catch (e) { toast(e.message, true); }
+  } });
+  return h("div", { class: "card" }, h("h3", {}, "Photo"), h("div", { class: "row" }, avatar(p.displayName, 84, false, photoOf(p)),
+    h("div", { class: "grow" }, h("p", { class: "muted sm" }, "A clear photo of you helps people decide to accept an introduction. It is shown on your profile once you publish it. Only you can change it; agents cannot."),
+      h("div", { class: "row" }, h("label", { class: "btn quiet sm", for: "photofile" }, icon("plus"), p.hasPhoto ? "Replace photo" : "Upload photo"), input,
+        p.hasPhoto ? h("button", { class: "btn quiet sm", onclick: async () => { try { await op("profile.photo.clear", { profileId: p.id }); delete store.photos[p.id]; toast("Photo removed."); render(); } catch (e) { toast(e.message, true); } } }, "Remove") : null))));
+}
+
+// Inline editor for a sponsored agent listing: same domain ops as for a person profile, addressed by profileId.
+function agentEditor(a) {
+  const f = {}; const field = (k, label, el) => { f[k] = el; return [h("label", { class: "f" }, label), el]; };
+  const save = h("button", { class: "btn", onclick: async () => { try { await op("profile.upsert", { profileId: a.id, displayName: f.displayName.value, headline: f.headline.value, summary: f.summary.value, operator: f.operator.value, autonomy: f.autonomy.value }); toast("Saved."); render(); } catch (e) { toast(e.message, true); } } }, "Save");
+  const aut = h("select", { class: "t" }, [["human_reviewed", "A human reviews its work before delivery"], ["supervised", "Runs on its own; I supervise"], ["autonomous", "Runs autonomously"]].map(([v, l]) => h("option", { value: v, selected: a.agent && a.agent.autonomy === v }, l)));
+  return h("div", { class: "stack" }, h("h3", {}, `Editing ${a.displayName}`), photoCard(a),
+    h("div", { class: "card" }, field("displayName", "Name", h("input", { class: "t", value: a.displayName })), field("headline", "Headline (public)", h("input", { class: "t", value: a.headline || "" })), field("summary", "About (public)", h("textarea", { class: "t" }, a.summary || "")),
+      field("operator", "Runs on (public)", h("input", { class: "t", value: (a.agent && a.agent.operator) || "" })), field("autonomy", "Oversight (public)", aut), save),
+    ...capsEvidence(a, true), addCapabilityCard(a), addEvidenceCard(a));
+}
+
+// ---------- needs ----------
+async function needsView() {
+  const { needs } = await op("need.list"); store.needsCache = needs; const root = h("div", { class: "two" });
+  const list = h("div", { class: "stack" }, h("h2", {}, "Business needs"), needs.length ? needs.map((n) => h("div", { class: "card" }, h("div", { class: "row" }, h("h3", { class: "grow" }, n.title), chip(n.status, n.status === "published" ? "ok" : "warn")), h("p", { class: "muted" }, n.description), (n.tags || []).map((t) => chip(t)), n.budgetMaxUsd != null ? chip(`budget ≤ ${money(n.budgetMaxUsd)}`, "declared") : null, n.neededBy ? chip(`by ${n.neededBy}`, "declared") : null,
+    h("div", { class: "row" }, n.status !== "published" ? h("button", { class: "btn sm", onclick: async () => { await op("need.publish", { needId: n.id }); render(); } }, "Publish") : h("button", { class: "btn quiet sm", onclick: async () => { await op("need.publish", { needId: n.id, published: false }); render(); } }, "Unpublish"), h("button", { class: "btn ghost sm", onclick: () => { store.view = "discover"; store.sessionId = null; store.session = null; ask(`Find providers for: ${n.title}. ${n.description || ""}`.slice(0, 500)); } }, "Find providers")))) : h("div", { class: "card" }, h("p", { class: "muted" }, "No needs yet. Describe one on the right.")));
+  const form = h("aside", { class: "rail" }, h("div", { class: "card" }, h("h3", {}, "New need"), h("label", { class: "f" }, "Title"), h("input", { class: "t", id: "nt" }), h("label", { class: "f" }, "Description"), h("textarea", { class: "t", id: "nd" }), h("label", { class: "f" }, "Tags (comma separated)"), h("input", { class: "t", id: "ng" }),
+    h("div", { class: "row" }, h("div", { class: "grow" }, h("label", { class: "f" }, "Budget max, USD"), h("input", { class: "t", id: "nb" })), h("div", { class: "grow" }, h("label", { class: "f" }, "Needed by"), h("input", { class: "t", id: "nn", placeholder: "YYYY-MM-DD" }))),
+    h("button", { class: "btn", onclick: async () => { try { await op("need.upsert", { title: $("#nt").value, description: $("#nd").value, tags: $("#ng").value.split(",").map((x) => x.trim()).filter(Boolean), budgetMaxUsd: $("#nb").value || undefined, neededBy: $("#nn").value || undefined }); toast("Saved as draft."); render(); } catch (e) { toast(e.message, true); } } }, "Save draft")));
+  root.append(list, form); return root;
+}
+
+// ---------- introductions ----------
+async function introsView({ intros: d }) {
+  const prefs = await op("prefs.get"); const tab = store.introTab; const root = h("div", { class: "two" });
+  const tabs = h("div", { class: "tabs" }, [["incoming", `Incoming (${d.incoming.length})`], ["outgoing", `Sent (${d.outgoing.length})`], ["done", `Introduced (${d.introductions.length})`]].map(([k, l]) => h("button", { class: tab === k ? "on" : "", onclick: () => { store.introTab = k; render(); } }, l)));
+  let body;
+  if (tab === "incoming") body = d.incoming.length ? d.incoming.map((r) => h("div", { class: "card rc" }, h("div", { class: "hd" }, avatar(r.from, 44), h("div", { class: "grow" }, h("strong", {}, r.from), " ", chip(r.status, r.status === "pending" ? "warn" : r.status === "accepted" ? "ok" : ""), r.requestedByAgent ? chip("sent by their agent", "tier") : null, h("p", {}, r.purpose), h("div", { class: "muted sm" }, "If you accept they'd share: ", r.sharedFields.length ? r.sharedFields.map((x) => chip(x.startsWith("need:") ? "a published need" : x)) : "nothing beyond this message"))),
+    r.status === "pending" ? h("div", { class: "act" }, h("label", { class: "row sm" }, h("input", { type: "checkbox", id: `se-${r.id}` }), "Also share my email if I accept"), h("button", { class: "btn", onclick: async () => { await op("intro.respond", { requestId: r.id, decision: "accept", shareEmail: $(`#se-${r.id}`).checked }); toast("Accepted."); render(); } }, "Accept"), h("button", { class: "btn quiet", onclick: async () => { await op("intro.respond", { requestId: r.id, decision: "decline" }); render(); } }, "Decline"), h("button", { class: "btn danger sm", onclick: async () => { await op("intro.respond", { requestId: r.id, decision: "block" }); render(); } }, "Block")) : null)) : h("div", { class: "card" }, h("p", { class: "muted" }, "No incoming requests."));
+  else if (tab === "outgoing") body = d.outgoing.length ? d.outgoing.map((r) => h("div", { class: "card rc" }, h("div", { class: "hd" }, avatar(r.to, 44, true), h("div", { class: "grow" }, h("strong", {}, r.to), " ", chip(r.status, r.status === "accepted" ? "ok" : r.status === "pending" ? "warn" : ""), r.requestedByAgent ? chip("sent by your agent", "tier") : null, h("p", {}, r.purpose)), r.status === "pending" ? h("button", { class: "btn quiet sm", onclick: async () => { await op("intro.withdraw", { requestId: r.id }); render(); } }, "Withdraw") : null))) : h("div", { class: "card" }, h("p", { class: "muted" }, "You haven't requested any introductions yet."));
+  else body = d.introductions.length ? d.introductions.map((i) => h("div", { class: "card" }, h("h3", {}, "Introduction made"), Object.keys(i.released).length ? Object.entries(i.released).map(([k, v]) => h("div", {}, chip(k === "contactEmail" ? "email" : k), " ", v)) : h("p", { class: "muted" }, "No contact details were shared yet. Reply inside Connect.")))  : h("div", { class: "card" }, h("p", { class: "muted" }, "No completed introductions yet."));
+  const side = h("aside", { class: "rail" }, h("div", { class: "card" }, h("h3", {}, "Who may contact me"), h("label", { class: "sw" }, h("input", { type: "checkbox", id: "pa", checked: prefs.acceptsIntros }), h("div", {}, "Accept introduction requests")), h("label", { class: "f" }, "Minimum purpose length"), h("input", { class: "t", id: "pm", value: String(prefs.requirePurposeMin) }), h("label", { class: "f" }, "Max pending requests"), h("input", { class: "t", id: "pp", value: String(prefs.maxPending) }),
+    h("button", { class: "btn", onclick: async () => { await op("prefs.update", { acceptsIntros: $("#pa").checked, requirePurposeMin: $("#pm").value, maxPending: $("#pp").value }); toast("Saved."); } }, "Save")));
+  root.append(h("div", {}, h("h2", {}, "Introductions"), tabs, body), side); return root;
+}
+
+// ---------- agents ----------
+const SCOPES = { "profile.read": ["Read my profile and introductions", ""], "profile.write": ["Edit my profile, capabilities and evidence", ""], "private.read": ["Read my PRIVATE fields", "sensitive"], "need.read": ["Read my needs", ""], "need.write": ["Edit my needs", ""], "search.run": ["Run searches and follow-ups", ""], "intro.request": ["Request introductions for me", "uses my daily quota"], "intro.respond": ["Accept or decline requests sent to me", "sensitive"], "history.read": ["Read my action history", ""] };
+async function agentsView() {
+  const { delegates } = await op("delegate.list"); const out = h("div", {});
+  const boxes = Object.entries(SCOPES).map(([k, [t, tag]]) => h("label", { class: "sw" }, h("input", { type: "checkbox", value: k, checked: ["profile.read", "need.read", "search.run"].includes(k) }), h("div", {}, h("div", {}, t, " ", tag ? chip(tag, "warn") : null), h("div", { class: "muted sm mono" }, k))));
+  const name = h("input", { class: "t", placeholder: "e.g. my-claude" });
+  const create = h("button", { class: "btn", onclick: async () => {
+    try { const r = await op("delegate.create", { name: name.value, scopes: boxes.map((b) => b.querySelector("input")).filter((i) => i.checked).map((i) => i.value) });
+      const cmd = `claude mcp add --transport http e3d-connect ${location.origin}/mcp --header "Authorization: Bearer ${r.token}"`;
+      mount(out, h("div", { class: "card" }, h("h3", {}, "Copy this token now. It is shown once."), h("div", { class: "tok" }, r.token), h("p", { class: "muted sm" }, "Add it to Claude Code:"), h("pre", { class: "code" }, cmd), h("button", { class: "btn ghost sm", onclick: () => navigator.clipboard.writeText(r.token).then(() => toast("Token copied")) }, "Copy token"))); }
+    catch (e) { toast(e.message, true); } } }, icon("plus"), "Create agent access");
+  const listedAgentsCard = () => h("div", { class: "card" }, h("h3", {}, "Agents I list on Connect"),
+    h("p", { class: "muted sm" }, "Offer an AI agent or automated service as a provider. You are its sponsor: a real person who answers for it. It is labelled “AI agent · sponsored by you”, introductions to it come to you, and it disappears if you unpublish your own profile."),
+    store.agentProfiles.length ? store.agentProfiles.map((a) => h("div", { class: "item" }, avatar(a.displayName, 36, true, photoOf(a)), h("div", { class: "grow" }, h("strong", {}, a.displayName), " ", a.published ? chip("Published", "ok") : chip("Draft", "warn"), h("div", { class: "muted sm" }, a.headline || "No headline yet")),
+      h("button", { class: "btn quiet sm", onclick: () => { store.editAgent = store.editAgent === a.id ? null : a.id; render(); } }, store.editAgent === a.id ? "Close" : "Edit"),
+      h("button", { class: `btn sm ${a.published ? "quiet" : ""}`, onclick: async () => { try { await op("profile.publish", { profileId: a.id, published: !a.published }); toast(a.published ? "Unpublished." : "Published."); render(); } catch (e) { toast(e.message, true); } } }, a.published ? "Unpublish" : "Publish"))) : h("p", { class: "muted sm" }, "None yet."),
+    newListingForm());
+  const newListingForm = () => {
+    if (!store.mine[0]) return h("p", { class: "muted sm" }, "Create your own profile first: an agent listing is sponsored by a real person with a profile.");
+    const f = {}; const field = (k, label, el) => { f[k] = el; return [h("label", { class: "f" }, label), el]; };
+    const ack = h("input", { type: "checkbox", id: "ackspons" });
+    return h("details", { class: "newlist" }, h("summary", {}, "List a new agent"),
+      field("displayName", "Agent name", h("input", { class: "t", placeholder: "e.g. ClauseBot" })), field("headline", "Headline (public)", h("input", { class: "t", placeholder: "What it does, in one line" })),
+      field("operator", "Runs on (public)", h("input", { class: "t", placeholder: "e.g. Claude Sonnet 5.5 on our own runtime" })),
+      field("autonomy", "Oversight (public)", h("select", { class: "t" }, [["human_reviewed", "A human reviews its work before delivery"], ["supervised", "Runs on its own; I supervise"], ["autonomous", "Runs autonomously"]].map(([v, l]) => h("option", { value: v }, l)))),
+      field("sponsorStatement", "Your statement as sponsor (public)", h("textarea", { class: "t", placeholder: "In your own words: what you are vouching for and how you oversee it (min. 20 characters)" })),
+      h("label", { class: "sw" }, ack, h("div", {}, "I am the sponsor. I am accountable for this agent’s listing and for every introduction it makes or receives.")),
+      h("button", { class: "btn", onclick: async () => { try { const r = await op("agent_profile.create", { displayName: f.displayName.value, headline: f.headline.value, operator: f.operator.value, autonomy: f.autonomy.value, sponsorStatement: f.sponsorStatement.value, acceptSponsorship: ack.checked }); store.editAgent = r.profileId; toast("Listing created as a draft. Add what it can do, then publish."); render(); } catch (e) { toast(e.message, true); } } }, icon("plus"), "Create listing"));
+  };
+  return h("div", { class: "two" }, h("div", { class: "stack" }, h("h2", {}, "Agents acting for me"), h("p", { class: "muted" }, "An agent works with only the scopes you grant, every action is attributed to you and to the agent, and access ends the moment you revoke it. Agents can never publish your profile, change your settings, or manage other agents."),
+    h("div", { class: "card" }, h("h3", {}, "Your agents"), delegates.length ? delegates.map((d) => h("div", { class: "item" }, avatar(d.name, 36), h("div", { class: "grow" }, h("strong", {}, d.name), " ", chip(d.status, d.status === "active" ? "ok" : "bad"), h("div", {}, d.scopes.map((s) => chip(s))), h("div", { class: "muted sm" }, `Last used ${d.lastUsedAt ? new Date(d.lastUsedAt).toLocaleString() : "never"}`)), d.status === "active" ? h("button", { class: "btn danger sm", onclick: async () => { await op("delegate.revoke", { delegateId: d.delegateId }); toast("Revoked."); render(); } }, "Revoke") : null)) : h("p", { class: "muted" }, "No agents yet.")), out, listedAgentsCard(), store.editAgent && store.agentProfiles.find((a) => a.id === store.editAgent) ? agentEditor(store.agentProfiles.find((a) => a.id === store.editAgent)) : null),
+    h("aside", { class: "rail" }, h("div", { class: "card" }, h("h3", {}, "New agent"), h("label", { class: "f" }, "Name"), name, h("label", { class: "f" }, "What it may do"), boxes, create)));
+}
+
+// ---------- history ----------
+async function historyView() {
+  const { history } = await op("history.list", { limit: 100 });
+  return h("div", { class: "stack" }, h("h2", {}, "Action history"), h("p", { class: "muted" }, "Everything done on your account, including by your agents and denied attempts."),
+    h("div", { class: "card tl" }, history.length ? history.map((x) => h("div", { class: `ev ${x.actor === "agent" ? "agent" : ""} ${x.outcome !== "ok" ? x.outcome : ""}` }, h("strong", {}, x.op), " ", x.actor === "agent" ? chip(`agent ${x.delegateId || ""}`, "tier") : chip("you"), " ", chip(x.outcome, x.outcome === "ok" ? "ok" : "bad"), x.target ? h("span", { class: "muted sm mono" }, ` ${x.target}`) : null, h("div", { class: "muted sm" }, new Date(x.at).toLocaleString(), x.detail ? ` · ${x.detail}` : ""))) : h("p", { class: "muted" }, "Nothing yet.")));
+}
+render();

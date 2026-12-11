@@ -1,0 +1,38 @@
+# /etc/systemd/system/connect.service — E3D-Connect (connect.example.com), loopback 3016. Own user, own data dir, no other site touched.
+# Node >=22 is required (better-sqlite3 13); the host default node20 is too old, so a pinned binary lives in /opt/connect/node.
+
+[Unit]
+Description=E3D-Connect (connect.example.com, loopback 3016)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=connect
+Group=connect
+EnvironmentFile=/etc/connect/connect.env
+WorkingDirectory=/opt/connect/current
+ExecStart=/opt/connect/node/node /opt/connect/current/src/http/server.js
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=20
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/connect
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=512M
+CPUQuota=50%
+TasksMax=200
+
+[Install]
+WantedBy=multi-user.target

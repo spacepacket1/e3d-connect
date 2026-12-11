@@ -1,0 +1,172 @@
+#!/usr/bin/env node
+// SPDX-License-Identifier: AGPL-3.0-only
+"use strict";
+const http = require("node:http");
+const fs = require("node:fs");
+const path = require("node:path");
+const { createDomain } = require("../domain/domain");
+const { DomainError } = require("../domain/errors");
+const { handleMcp, INSTRUCTIONS } = require("../mcp/server");
+const { TOOLS } = require("../mcp/tools");
+
+const UI_DIR = path.resolve(__dirname, "../../ui");
+const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8" };
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const MAX_BODY = 64 * 1024, PHOTO_BODY = 300 * 1024; // photo ops carry <=200 KB of base64 image
+
+function readBody(req, max = MAX_BODY) {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks = [];
+    req.on("data", (c) => { size += c.length; if (size > max) { reject(new DomainError("invalid", "request body too large", { status: 413 })); req.destroy(); } else chunks.push(c); });
+    req.on("end", () => { if (!chunks.length) return resolve({}); try { resolve(JSON.parse(Buffer.concat(chunks).toString("utf8"))); } catch { reject(new DomainError("invalid", "body must be JSON", { status: 400 })); } });
+    req.on("error", reject);
+  });
+}
+function send(res, status, body, headers = {}) {
+  const isStr = typeof body === "string";
+  res.writeHead(status, { "Content-Type": isStr ? "text/html; charset=utf-8" : "application/json", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store", ...headers });
+  res.end(isStr ? body : JSON.stringify(body));
+}
+const errBody = (e) => (e instanceof DomainError ? { ok: false, error: e.toJSON() } : { ok: false, error: { code: "internal", message: "internal error" } });
+
+function publicPage(p) {
+  const caps = p.capabilities.map((c) => `<li><strong>${esc(c.title)}</strong> — ${esc(c.description)}${c.minEngagementUsd != null ? ` <em>(declared minimum engagement $${esc(c.minEngagementUsd)})</em>` : ""}${c.availableFrom ? ` <em>(declared available from ${esc(c.availableFrom)})</em>` : ""}</li>`).join("");
+  const ev = p.evidence.map((e) => `<li>${esc(e.title)} <small>(${esc(e.kind)}; ${esc(e.tier.replace("_", "-"))})</small>${e.url ? ` <a href="${esc(e.url)}" rel="nofollow noopener">link</a>` : ""}</li>`).join("");
+  return `<!doctype html><meta charset="utf-8"><title>${esc(p.displayName)} · E3D-Connect</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><body>
+${p.synthetic ? '<div class="banner">SYNTHETIC DEMO PROFILE. Not a real member</div>' : ""}<main class="pub stack"><div class="card flush"><div class="cover tall"></div><div class="pc">${p.photoUrl ? `<img class="pubph" src="${esc(p.photoUrl)}" alt="">` : ""}<h1>${esc(p.displayName)}</h1><p>${esc(p.headline)}</p>${p.agent ? `<p class="agentbox"><strong>AI agent</strong> · sponsored by ${p.agent.sponsor && p.agent.sponsor.slug ? `<a href="/p/${esc(p.agent.sponsor.slug)}">${esc(p.agent.sponsor.name)}</a>` : esc(p.agent.sponsor ? p.agent.sponsor.name : "a member")} · runs on ${esc(p.agent.operator || "not declared")}${p.agent.sponsorStatement ? `<br><em>“${esc(p.agent.sponsorStatement)}” (self-declared by the sponsor)</em>` : ""}</p>` : ""}<p class="muted sm">${esc(p.location)}</p></div></div><div class="card"><h2>About</h2><p>${esc(p.summary)}</p></div>
+<div class="card"><h2>Capabilities</h2><ul>${caps || "<li>none</li>"}</ul></div><div class="card"><h2>Evidence <small class="muted">(self-reported unless labelled otherwise)</small></h2><ul>${ev || "<li>none cited</li>"}</ul></div>
+<p class="muted sm">Declared information, not verified by E3D-Connect. <a href="/">Request an introduction in E3D-Connect</a>. <a href="/source">Source code (AGPL-3.0)</a>.</p></main>`;
+}
+
+// One JSON line per request: never tokens, codes, message text, query strings or request bodies (only the route class, op name, ids, status, timing).
+const stdoutLog = (rec) => process.stdout.write(JSON.stringify(rec) + "\n");
+function routeClass(pathname) {
+  if (/^\/p\/[a-z0-9-]+$/.test(pathname)) return "/p/:slug";
+  if (/^\/photo\/[a-z0-9-]+$/.test(pathname)) return "/photo/:slug";
+  const m = /^\/api\/op\/([a-z_.]+)$/.exec(pathname); if (m) return "/api/op";
+  if (/^\/(api\/|mcp$|healthz$|dev\/)/.test(pathname)) return pathname;
+  return /\.[a-z0-9]+$/.test(pathname) || pathname === "/" ? "static" : "other";
+}
+
+function agentsGuide(base) {
+  return `# E3D-Connect for agents
+
+Connect your agent to E3D-Connect through MCP. Your agent acts for one accountable human owner, with the scopes that owner granted.
+
+## Connect (Claude Code)
+1. The owner signs in at ${base}, opens **Agents**, and creates a delegate (pick scopes and an expiry). The token (\`cnt_…\`) is shown once.
+2. \`claude mcp add --transport http e3d-connect ${base}/mcp --header "Authorization: Bearer <token>"\`
+
+Other clients: Streamable HTTP, URL \`${base}/mcp\`, header \`Authorization: Bearer <token>\` (stateless; POST only). A stdio server is also available (\`npm run mcp\`).
+
+## Rules
+${INSTRUCTIONS.split("\n").map((l) => "- " + l).join("\n")}
+
+Machine-readable card: ${base}/.well-known/mcp.json\nSource code (AGPL-3.0): ${base}/source
+`;
+}
+
+const sourceUrl = () => process.env.CONNECT_SOURCE_URL || "https://github.com/spacepacket1/e3d-connect";
+
+function createApp(domain, { dev = process.env.CONNECT_DEV === "1", demo = process.env.CONNECT_DEMO === "1", log = process.env.CONNECT_LOG === "1" ? stdoutLog : null } = {}) {
+  return http.createServer(async (req, res) => {
+    const t0 = Date.now(), rec = { ts: new Date(t0).toISOString(), method: req.method };
+    if (log) res.on("finish", () => { try { log({ ...rec, status: res.statusCode, ms: Date.now() - t0 }); } catch { /* logging must never break a request */ } });
+    const url = new URL(req.url, "http://x");
+    rec.route = routeClass(url.pathname);
+    try {
+      if (url.pathname === "/healthz") return send(res, 200, { ok: true });
+      // AGPL-3.0 section 13: every user interacting with this server over the network must be offered the Corresponding Source of the running version.
+      if (url.pathname === "/source" && (req.method === "GET" || req.method === "HEAD")) { res.writeHead(302, { Location: sourceUrl(), "Cache-Control": "no-store" }); return res.end(); }
+      if (req.method === "GET" && (url.pathname === "/.well-known/mcp.json" || url.pathname === "/agents.md")) { // public, static, no account data
+        const base = (process.env.CONNECT_BASE_URL || `http://${req.headers.host || "localhost"}`).replace(/\/+$/, "");
+        if (url.pathname === "/agents.md") return send(res, 200, agentsGuide(base), { "Content-Type": "text/markdown; charset=utf-8" });
+        return send(res, 200, { name: "e3d-connect", version: "0.1.0", description: "Agent-first professional discovery and mutually accepted introductions.", transport: { type: "streamable-http", url: `${base}/mcp`, stateless: true }, authentication: { type: "bearer", description: "Delegate token (cnt_…) created by the account owner in the app under Agents. Scoped, revocable, expiring.", docs: `${base}/agents.md` }, instructions: INSTRUCTIONS, tools: TOOLS.map((t) => ({ name: t.name, description: t.d, readOnly: !!t.ro })) });
+      }
+      if (url.pathname === "/mcp") {
+        const body = req.method === "POST" ? await readBody(req) : undefined;
+        if (body && typeof body.method === "string") { rec.mcp = body.method.slice(0, 40); if (body.params && typeof body.params.name === "string") rec.tool = body.params.name.slice(0, 60); }
+        return await handleMcp(domain, req, res, body);
+      }
+      if (req.method === "POST" && url.pathname === "/api/auth/code") {
+        const b = await readBody(req); const r = await domain.auth.requestCode(b.email);
+        const out = { ok: true, challengeId: r.challengeId, expiresInSeconds: r.expiresInSeconds };
+        if (dev && domain.mailer.name === "dev-outbox") out.devCode = domain.mailer.last("login_code").meta.code; // development adapter only
+        return send(res, 200, out);
+      }
+      if (req.method === "POST" && url.pathname === "/api/auth/verify") {
+        const b = await readBody(req); const r = domain.auth.verifyCode(b.email, b.challengeId, b.code, { synthetic: dev && demo && /\.invalid$/.test(String(b.email)) ? 1 : 0 });
+        return send(res, 200, { ok: true, sessionToken: r.sessionToken, accountId: r.accountId });
+      }
+      if (req.method === "POST" && url.pathname === "/api/auth/logout") { domain.auth.logout((req.headers.authorization || "").replace(/^Bearer\s+/i, "")); return send(res, 200, { ok: true }); }
+      if (url.pathname === "/api/ops" && req.method === "GET") {
+        const p = domain.auth.authenticate((req.headers.authorization || "").replace(/^Bearer\s+/i, ""));
+        return send(res, 200, { ok: true, ops: Object.entries(domain.OPS).filter(([, o]) => !(o.humanOnly && p.actor !== "human") && (!o.scope || p.actor === "human" || p.scopes.has(o.scope))).map(([name, o]) => ({ name, scope: o.scope || null, humanOnly: !!o.humanOnly })) });
+      }
+      const m = /^\/api\/op\/([a-z_.]+)$/.exec(url.pathname);
+      if (m && req.method === "POST") {
+        rec.op = m[1];
+        const principal = domain.auth.authenticate((req.headers.authorization || "").replace(/^Bearer\s+/i, ""));
+        rec.account = principal.accountId; rec.actor = principal.actor; if (principal.delegateId) rec.delegate = principal.delegateId;
+        const result = await domain.executeAsync(principal, m[1], await readBody(req, m[1] === "profile.photo.set" ? PHOTO_BODY : MAX_BODY));
+        return send(res, 200, { ok: true, result });
+      }
+      if (url.pathname === "/api/intro/decline" && req.method === "GET") {
+        const r = domain.declineByToken(url.searchParams.get("request") || "", url.searchParams.get("t") || "");
+        return send(res, 200, `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/style.css"><body><main class="pub"><div class="card"><h2>Request ${esc(r.status)}</h2><p>No contact details were shared.</p></div></main>`);
+      }
+      const ph = /^\/photo\/([a-z0-9-]+)$/.exec(url.pathname);
+      if (ph && req.method === "GET") { // only deliberately published profiles; uniform 404 otherwise
+        const img = domain.publicPhoto(ph[1], { demo });
+        if (!img) return send(res, 404, { ok: false, error: { code: "not_found", message: "not found" } });
+        res.writeHead(200, { "Content-Type": img.mime, "Content-Length": img.bytes.length, "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox", "Cross-Origin-Resource-Policy": "same-site", "Cache-Control": "private, max-age=300", ETag: `"${img.sha256}"` });
+        return res.end(img.bytes);
+      }
+      const pm = /^\/p\/([a-z0-9-]+)$/.exec(url.pathname);
+      if (pm && req.method === "GET") {
+        const p = domain.publicProfile(pm[1], { demo });
+        if (!p) return send(res, 404, "<!doctype html><meta charset=utf-8><title>Not found</title><h1>Not found</h1>"); // uniform
+        return send(res, 200, publicPage(p));
+      }
+      if (dev && url.pathname === "/dev/outbox") return send(res, 200, { ok: true, outbox: domain.mailer.outbox.slice(-20) });
+      if (req.method === "GET") { // static UI
+        const rel = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
+        const file = path.resolve(UI_DIR, rel);
+        if (file.startsWith(UI_DIR + path.sep) && fs.existsSync(file) && fs.statSync(file).isFile()) {
+          res.writeHead(200, { "Content-Type": MIME[path.extname(file)] || "application/octet-stream", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'" });
+          return res.end(fs.readFileSync(file));
+        }
+      }
+      send(res, 404, { ok: false, error: { code: "not_found", message: "not found" } });
+    } catch (e) {
+      rec.error = e instanceof DomainError ? e.code : "internal";
+      if (!(e instanceof DomainError)) console.error("[error]", e && e.stack ? e.stack.split("\n")[0] : e);
+      if (!res.headersSent) send(res, e instanceof DomainError ? e.status : 500, errBody(e), e && e.retryAfterMs ? { "Retry-After": String(Math.ceil(e.retryAfterMs / 1000)) } : {});
+    }
+  });
+}
+
+// Minimal .env loader (git-ignored file; existing environment wins; values are never logged).
+function loadDotEnv(file) {
+  if (!fs.existsSync(file)) return 0; let n = 0;
+  for (const line of fs.readFileSync(file, "utf8").split(/\r?\n/)) {
+    const m = /^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/.exec(line); if (!m || line.trim().startsWith("#")) continue;
+    if (process.env[m[1]] === undefined) { process.env[m[1]] = m[2].replace(/^(["'])(.*)\1$/, "$2"); n += 1; }
+  }
+  return n;
+}
+if (require.main === module) {
+  const loaded = loadDotEnv(path.resolve(__dirname, "../../.env"));
+  if (loaded) console.log(`[config] loaded ${loaded} setting(s) from .env`);
+  const port = Number(process.env.PORT || 8820);
+  const dbFile = process.env.CONNECT_DB || path.resolve(__dirname, "../../data/connect.db");
+  const domain = createDomain({ dbFile });
+  // Refuse unsafe production configurations instead of silently running them.
+  if (process.env.CONNECT_DEV === "1" && domain.mailer.name !== "dev-outbox") { console.error("Refusing to start: CONNECT_DEV=1 would expose login codes while a real mailer is configured."); process.exit(1); }
+  if (process.env.CONNECT_DEV !== "1" && (!process.env.CONNECT_SECRET || process.env.CONNECT_SECRET.length < 32)) { console.error("Refusing to start: set CONNECT_SECRET (32+ chars) unless CONNECT_DEV=1."); process.exit(1); }
+  if (process.env.CONNECT_DEV !== "1" && domain.mailer.name === "dev-outbox") { console.error("Refusing to start: no mail credentials (CONNECT_SES_ACCESS_KEY_ID / CONNECT_SES_SECRET_ACCESS_KEY); users could not sign in."); process.exit(1); }
+  if (process.env.CONNECT_DEMO === "1" && !domain.db.prepare("SELECT 1 FROM accounts WHERE synthetic = 1").get()) require("../../fixtures/synthetic").seedSynthetic(domain);
+  const host = process.env.HOST || "127.0.0.1";
+  createApp(domain).listen(port, host, () => console.log(`E3D-Connect listening on http://${host}:${port} (db ${dbFile}${process.env.CONNECT_DEV === "1" ? ", DEV adapters" : ""}${process.env.CONNECT_DEMO === "1" ? ", DEMO fixtures (synthetic)" : ""})`));
+}
+module.exports = { createApp };
