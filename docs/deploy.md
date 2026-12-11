@@ -35,3 +35,6 @@ Create a Cloudflare Turnstile widget for your hostname and set `CONNECT_TURNSTIL
 
 ## Connecting claude.ai and other OAuth clients
 Connect is an OAuth 2.1 authorization server for its own MCP endpoint (authorization code + PKCE S256, public clients, dynamic registration at `/oauth/register`, metadata at `/.well-known/oauth-authorization-server` and `/.well-known/oauth-protected-resource`). In claude.ai add a custom connector with URL `https://YOUR-SERVER/mcp`. The person signs in, chooses scopes on a consent screen, and the grant becomes a short-lived (1 hour, refreshable) delegate named `OAuth: <app>` that appears under **Agents** and can be revoked at any time. The server must be reachable from the internet for claude.ai to connect.
+
+## Browser sessions
+The web UI keeps its session in an `HttpOnly`, `SameSite=Lax` cookie (`__Host-cn_session`, `Secure`, 30 days) that page scripts cannot read; with a non-https `CONNECT_BASE_URL` (development) it is `cn_session` without `Secure`. Cookie-authenticated writes must send `X-Requested-With: connect-ui` and a matching `Origin`. Agents and scripts use bearer tokens, never the cookie, and `/mcp` ignores cookies. People can see and end their sessions from the Introductions screen; ending one revokes it server-side.

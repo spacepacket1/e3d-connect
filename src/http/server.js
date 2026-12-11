@@ -22,6 +22,31 @@ function readBody(req, max = MAX_BODY) {
     req.on("error", reject);
   });
 }
+// ---- browser sessions: HttpOnly cookie, CSRF-checked. Bearer tokens (agents, scripts) are unchanged and never use the cookie. ----
+const COOKIE_MAX_AGE = 30 * 24 * 3600;
+const isSecureBase = () => /^https:/i.test(process.env.CONNECT_BASE_URL || "");
+const cookieName = () => (isSecureBase() ? "__Host-cn_session" : "cn_session");
+const cookieOf = (req, name) => { for (const part of String(req.headers.cookie || "").split(";")) { const i = part.indexOf("="); if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim(); } return ""; };
+const sessionCookie = (token, maxAge) => `${cookieName()}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${isSecureBase() ? "; Secure" : ""}`;
+const isUi = (req) => req.headers["x-requested-with"] === "connect-ui";
+function uaLabel(ua) {
+  const s = String(ua || ""); const b = /Edg\//.test(s) ? "Edge" : /Firefox\//.test(s) ? "Firefox" : /Chrome\//.test(s) ? "Chrome" : /Safari\//.test(s) ? "Safari" : "Browser";
+  const o = /iPhone|iPad/.test(s) ? "iOS" : /Android/.test(s) ? "Android" : /Mac OS X/.test(s) ? "macOS" : /Windows/.test(s) ? "Windows" : /Linux/.test(s) ? "Linux" : "";
+  return o ? `${b} on ${o}` : b;
+}
+// The token for a request: an Authorization bearer, else the session cookie. Cookie-authenticated writes must prove they came from our
+// own page: the custom header cannot be sent cross-site without a CORS preflight (which we never allow), and Origin must match if sent.
+function authToken(req) {
+  const bearer = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+  if (bearer) return bearer;
+  const c = cookieOf(req, cookieName());
+  if (!c) return "";
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    const origin = req.headers.origin, base = (process.env.CONNECT_BASE_URL || "").replace(/\/+$/, "");
+    if (!isUi(req) || (origin && base && origin !== base)) throw new DomainError("forbidden", "cross-site request refused", { status: 403 });
+  }
+  return c;
+}
 function readForm(req) {
   return new Promise((resolve, reject) => {
     let size = 0; const chunks = [];
@@ -127,7 +152,7 @@ function createApp(domain, { turnstile = envTurnstile(), siteKey = process.env.C
       }
       if (req.method === "GET" && url.pathname === "/api/oauth/client") { const c = oauth.publicClient(url.searchParams.get("client_id")); return send(res, c ? 200 : 404, c ? { ok: true, client: c, scopes: Object.fromEntries(Object.entries(domain.SCOPES)) } : { ok: false, error: { code: "not_found", message: "unknown client" } }); }
       if (req.method === "POST" && url.pathname === "/api/oauth/approve") {
-        const principal = domain.auth.authenticate((req.headers.authorization || "").replace(/^Bearer\s+/i, ""));
+        const principal = domain.auth.authenticate(authToken(req));
         rec.account = principal.accountId; rec.actor = principal.actor; rec.op = "oauth.approve";
         return send(res, 200, { ok: true, ...oauth.approve(principal, await readBody(req, 16 * 1024)) });
       }
@@ -150,18 +175,24 @@ function createApp(domain, { turnstile = envTurnstile(), siteKey = process.env.C
         return send(res, 200, out);
       }
       if (req.method === "POST" && url.pathname === "/api/auth/verify") {
-        const b = await readBody(req); const r = domain.auth.verifyCode(b.email, b.challengeId, b.code, { synthetic: dev && demo && /\.invalid$/.test(String(b.email)) ? 1 : 0 });
+        const b = await readBody(req); const r = domain.auth.verifyCode(b.email, b.challengeId, b.code, { synthetic: dev && demo && /\.invalid$/.test(String(b.email)) ? 1 : 0, label: uaLabel(req.headers["user-agent"]) });
+        // Our own page gets an HttpOnly cookie and never sees the token; API clients get the token in the body as before.
+        if (isUi(req)) return send(res, 200, { ok: true, accountId: r.accountId }, { "Set-Cookie": sessionCookie(r.sessionToken, COOKIE_MAX_AGE) });
         return send(res, 200, { ok: true, sessionToken: r.sessionToken, accountId: r.accountId });
       }
-      if (req.method === "POST" && url.pathname === "/api/auth/logout") { domain.auth.logout((req.headers.authorization || "").replace(/^Bearer\s+/i, "")); return send(res, 200, { ok: true }); }
+      if (req.method === "POST" && url.pathname === "/api/auth/logout") { const tok = authToken(req); if (tok) domain.auth.logout(tok); return send(res, 200, { ok: true }, { "Set-Cookie": sessionCookie("", 0) }); }
+      if (req.method === "GET" && url.pathname === "/api/session") { // is this browser signed in? (never an error, so the page can decide what to show)
+        let who = null; try { const p = domain.auth.authenticate(authToken(req)); if (p.actor === "human") who = p; } catch { /* not signed in */ }
+        return send(res, 200, { ok: true, signedIn: !!who }, who ? {} : (cookieOf(req, cookieName()) ? { "Set-Cookie": sessionCookie("", 0) } : {}));
+      }
       if (url.pathname === "/api/ops" && req.method === "GET") {
-        const p = domain.auth.authenticate((req.headers.authorization || "").replace(/^Bearer\s+/i, ""));
+        const p = domain.auth.authenticate(authToken(req));
         return send(res, 200, { ok: true, ops: Object.entries(domain.OPS).filter(([, o]) => !(o.humanOnly && p.actor !== "human") && (!o.scope || p.actor === "human" || p.scopes.has(o.scope))).map(([name, o]) => ({ name, scope: o.scope || null, humanOnly: !!o.humanOnly })) });
       }
       const m = /^\/api\/op\/([a-z_.]+)$/.exec(url.pathname);
       if (m && req.method === "POST") {
         rec.op = m[1];
-        const principal = domain.auth.authenticate((req.headers.authorization || "").replace(/^Bearer\s+/i, ""));
+        const principal = domain.auth.authenticate(authToken(req));
         rec.account = principal.accountId; rec.actor = principal.actor; if (principal.delegateId) rec.delegate = principal.delegateId;
         const result = await domain.executeAsync(principal, m[1], await readBody(req, m[1] === "profile.photo.set" ? PHOTO_BODY : MAX_BODY));
         return send(res, 200, { ok: true, result });
