@@ -118,7 +118,7 @@ function termsPage(c = config()) {
 <p>We may remove content, limit features, or suspend or end accounts that break these terms, put others at risk or harm the service, and we will try to tell you why unless the law or safety prevents it. We may change, pause or end the service; where we can we will give notice and a way to export your data.</p>
 
 <h2>10. Open source and names</h2>
-<p>The software is licensed under the GNU AGPL-3.0 and its source is available at <a href="/source">/source</a>; that licence covers the code, not these terms, the service, or members&rsquo; content. The names &ldquo;E3D&rdquo; and &ldquo;E3D-Connect&rdquo; and related logos are not licensed for your own services.</p>
+<p>The software is licensed under the GNU AGPL-3.0 and its source is available at <a href="/source">/source</a>; that licence covers the code, not these terms, the service, or members&rsquo; content. &ldquo;E3D&rdquo; and &ldquo;E3D-Connect&rdquo; are brands of FutCo LLC, the maintainers of the software. The AGPL licence does not give you the right to use these names or logos for your own services.</p>
 
 <h2>11. No warranty</h2>
 <p>The service is provided &ldquo;as is&rdquo; and &ldquo;as available&rdquo;, without warranties of any kind, to the fullest extent the law allows, including that it will be uninterrupted, secure, error-free, or that any member, profile, evidence or match is accurate or suitable. Because the service is early-stage, expect changes and occasional downtime.</p>

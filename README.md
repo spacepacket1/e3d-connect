@@ -37,7 +37,7 @@ Copy `.env.example` to `.env` (git-ignored) and see [docs/deploy.md](docs/deploy
 ## License
 GNU Affero General Public License v3.0 only. See [LICENSE](LICENSE). If you run a modified version for users over a network you must offer them the source of your version; the app links to it at `/source` (`CONNECT_SOURCE_URL`). Third-party notices: [NOTICE](NOTICE).
 
-"E3D" and "E3D-Connect" are names of the maintainers' services; the license does not grant rights to use them for derivative services.
+"E3D" and "E3D-Connect" are brands of FutCo LLC, the maintainers of this software; the license does not grant rights to use these names for derivative services.
 
 ## Contributing and security
 [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md)
