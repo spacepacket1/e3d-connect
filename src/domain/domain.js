@@ -17,6 +17,7 @@ const { DomainError, E } = require("./errors");
 const { SCOPES, ALL, DEFAULT_AGENT_SCOPES } = require("./scopes");
 const { createAuth } = require("./auth");
 const { createPasskeys } = require("./passkeys");
+const { createAccountData } = require("./account-data");
 const { appendAudit, verifyChain } = require("../lib/auditchain");
 const { withSuppression } = require("../adapters/suppress-mail");
 const { createProfiles } = require("./profiles");
@@ -34,6 +35,7 @@ function createDomain({ dbFile = ":memory:", clock = systemClock(), mailer: mail
   const profiles = createProfiles({ db, clock });
   const photos = createPhotos({ db, clock, profiles });
   const passkeys = createPasskeys({ db, clock, auth, baseUrl });
+  const accountData = createAccountData({ db, clock });
 
   function recordUsage(p, op, { platformModel = false, inputTokens = 0, outputTokens = 0, latencyMs = 0, source = "estimate" } = {}) {
     const cost = Math.round(((inputTokens * RATE.inPerMTok) + (outputTokens * RATE.outPerMTok))); // micro-USD: tokens * USD/Mtok = micro-USD
@@ -120,6 +122,8 @@ function createDomain({ dbFile = ":memory:", clock = systemClock(), mailer: mail
     "intro.list": { scope: "profile.read", run: (p) => intros.list(p) },
     "intro.respond": { scope: "intro.respond", mutates: true, idempotent: true, run: (p, i) => intros.respond(p, i) },
     "intro.withdraw": { scope: "intro.request", mutates: true, run: (p, i) => intros.withdraw(p, i) },
+    "account.export": { humanOnly: true, run: (p) => accountData.exportAccount(p) },
+    "account.delete": { humanOnly: true, mutates: true, run: (p, i) => accountData.deleteAccount(p, i) },
     "passkey.list": { humanOnly: true, run: (p) => ({ passkeys: passkeys.list(p) }) },
     "passkey.remove": { humanOnly: true, mutates: true, run: (p, i) => passkeys.remove(p, i) },
     "session.list": { humanOnly: true, run: (p) => ({ sessions: auth.listSessions(p.accountId, p.sessionId) }) },

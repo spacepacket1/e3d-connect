@@ -88,7 +88,7 @@ function loginView() {
     startTurnstile();
     mount(card, h("h2", {}, challenge ? "Enter your code" : "Sign in or create your account"), h("label", { class: "f" }, "Work email"), email, !challenge && tsEl ? tsEl : null,
       challenge ? [h("label", { class: "f" }, "Sign-in code"), code] : null, h("div", { class: "row" }, h("button", { class: "btn", onclick: go }, challenge ? "Continue" : "Email me a code"), !challenge && hasPasskeys() ? h("button", { class: "btn quiet", onclick: async () => { try { await passkeySignIn(); store.token = true; resumeOrRender(); } catch (e) { if (e.name !== "NotAllowedError") { note = e.message; noteBad = true; draw(); } } } }, "Sign in with a passkey") : null),
-      note ? h("p", { class: noteBad ? "err" : "muted sm" }, note) : null, h("p", { class: "muted sm" }, "No wallet, token or password. Your email is never linked to any other account."));
+      note ? h("p", { class: noteBad ? "err" : "muted sm" }, note) : null, h("p", { class: "muted sm" }, "No wallet, token or password. Your email is never linked to any other account."), h("p", { class: "muted sm" }, "By continuing you agree to the ", h("a", { href: "/terms", target: "_blank" }, "Terms"), " and ", h("a", { href: "/privacy", target: "_blank" }, "Privacy Policy"), "."));
     [email, code].forEach((i) => i && i.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); }));
   };
   fetch("/api/config").then((r) => r.json()).then((j) => { store.config = j.config || {}; if (store.config.turnstileSiteKey) draw(); }).catch(() => {});
@@ -370,6 +370,10 @@ async function introsView({ intros: d }) {
         h("button", { class: "btn quiet sm", onclick: async () => { try { await op("passkey.remove", { passkeyId: k.passkeyId }); store.passkeys = undefined; render(); } catch (e) { err.textContent = e.message; } } }, "Remove"))) : h("p", { class: "muted sm" }, "No passkeys yet. A passkey lets you sign in with your fingerprint, face or screen lock instead of an emailed code."),
       h("div", { class: "row" }, h("button", { class: "btn sm", onclick: async () => { try { await addPasskey(deviceName()); render(); } catch (e) { if (e.name !== "NotAllowedError") err.textContent = e.message; } } }, "Add a passkey")), err));
   }
+  const aerr = h("p", { class: "err" });
+  side.append(h("div", { class: "card" }, h("h3", {}, "Your data"), h("p", { class: "muted sm" }, "Download everything we hold about you, or delete your account and its data."),
+    h("div", { class: "row" }, h("button", { class: "btn quiet sm", onclick: async () => { try { const x = await op("account.export"); const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(x, null, 2)], { type: "application/json" })); a.download = "e3d-connect-export.json"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); } catch (e) { aerr.textContent = e.message; } } }, "Download my data"),
+      h("button", { class: "btn quiet sm", onclick: async () => { const em = prompt("This permanently deletes your account, profiles, needs, searches, introductions and agent connections. It cannot be undone.\n\nType your email address to confirm:"); if (!em) return; try { await op("account.delete", { confirmEmail: em }); logout(); toast("Your account was deleted."); } catch (e) { aerr.textContent = e.message; } } }, "Delete my account")), aerr));
   root.append(h("div", {}, h("h2", {}, "Introductions"), tabs, body), side); return root;
 }
 

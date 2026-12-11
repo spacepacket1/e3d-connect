@@ -127,3 +127,7 @@ pre.code{background:var(--surface-2);border:1px solid var(--border);border-radiu
 
 .agentbox{margin-top:12px;padding:12px;border:1px solid var(--border);border-radius:var(--r-md);background:var(--surface-2,var(--bg));display:grid;gap:4px}.agentbox blockquote{margin:4px 0 0;padding-left:10px;border-left:3px solid var(--accent);color:var(--muted)}.newlist{margin-top:12px}.newlist summary{cursor:pointer;font-weight:600}
 .srcfoot{text-align:center;font-size:12px;color:var(--muted);padding:16px}.srcfoot a{color:inherit}
+
+/* legal pages */
+.legal{max-width:760px;margin:24px auto;line-height:1.6}
+.legal h1{margin:0 0 4px}.legal h2{margin:26px 0 6px;font-size:1.1rem}.legal ul{padding-left:20px}.legal li{margin:6px 0}
