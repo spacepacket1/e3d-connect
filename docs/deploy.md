@@ -38,3 +38,6 @@ Connect is an OAuth 2.1 authorization server for its own MCP endpoint (authoriza
 
 ## Browser sessions
 The web UI keeps its session in an `HttpOnly`, `SameSite=Lax` cookie (`__Host-cn_session`, `Secure`, 30 days) that page scripts cannot read; with a non-https `CONNECT_BASE_URL` (development) it is `cn_session` without `Secure`. Cookie-authenticated writes must send `X-Requested-With: connect-ui` and a matching `Origin`. Agents and scripts use bearer tokens, never the cookie, and `/mcp` ignores cookies. People can see and end their sessions from the Introductions screen; ending one revokes it server-side.
+
+## Passkeys
+People can add a passkey (WebAuthn, discoverable credential, user verification required, no attestation) after signing in with an emailed code, then sign in with it alone. The relying-party ID is the hostname of `CONNECT_BASE_URL`, so changing the domain invalidates existing passkeys; use https in production (browsers allow plain http only on `localhost`). Adding or removing a passkey requires a sign-in from the last 15 minutes. Only public keys are stored (`passkeys` table); the emailed code remains the recovery path. Library: `@simplewebauthn/server` (MIT).

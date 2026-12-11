@@ -181,6 +181,20 @@ function createApp(domain, { turnstile = envTurnstile(), siteKey = process.env.C
         return send(res, 200, { ok: true, sessionToken: r.sessionToken, accountId: r.accountId });
       }
       if (req.method === "POST" && url.pathname === "/api/auth/logout") { const tok = authToken(req); if (tok) domain.auth.logout(tok); return send(res, 200, { ok: true }, { "Set-Cookie": sessionCookie("", 0) }); }
+      if (req.method === "POST" && url.pathname.startsWith("/api/auth/passkey/")) { // our own page only (custom header), nginx rate-limits /api/auth/
+        if (!isUi(req)) throw new DomainError("forbidden", "cross-site request refused", { status: 403 });
+        const step = url.pathname.slice("/api/auth/passkey/".length), b = await readBody(req, 32 * 1024);
+        if (step === "login/options") return send(res, 200, { ok: true, ...(await domain.passkeys.loginOptions()) });
+        if (step === "login/verify") {
+          const r = await domain.passkeys.loginVerify({ challengeId: b.challengeId, response: b.response, label: uaLabel(req.headers["user-agent"]) });
+          rec.account = r.accountId; rec.actor = "human"; rec.op = "auth.passkey_login";
+          return send(res, 200, { ok: true, accountId: r.accountId }, { "Set-Cookie": sessionCookie(r.sessionToken, COOKIE_MAX_AGE) });
+        }
+        const principal = domain.auth.authenticate(authToken(req)); rec.account = principal.accountId; rec.actor = principal.actor;
+        if (step === "register/options") return send(res, 200, { ok: true, ...(await domain.passkeys.registrationOptions(principal)) });
+        if (step === "register/verify") return send(res, 200, { ok: true, ...(await domain.passkeys.registrationVerify(principal, { challengeId: b.challengeId, response: b.response, label: b.label })) });
+        return send(res, 404, { ok: false, error: { code: "not_found", message: "not found" } });
+      }
       if (req.method === "GET" && url.pathname === "/api/session") { // is this browser signed in? (never an error, so the page can decide what to show)
         let who = null; try { const p = domain.auth.authenticate(authToken(req)); if (p.actor === "human") who = p; } catch { /* not signed in */ }
         return send(res, 200, { ok: true, signedIn: !!who }, who ? {} : (cookieOf(req, cookieName()) ? { "Set-Cookie": sessionCookie("", 0) } : {}));

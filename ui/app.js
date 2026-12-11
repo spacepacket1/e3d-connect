@@ -48,7 +48,7 @@ async function op(name, input = {}) {
   return j.result;
 }
 async function post(path, body) { const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Requested-With": "connect-ui" }, body: JSON.stringify(body) }); const j = await r.json(); if (!j.ok) throw new Error(j.error.message); return j; }
-function logout() { Object.assign(store, { token: null, me: null, session: null, sessionId: null, mine: null }); render(); }
+function logout() { Object.assign(store, { passkeys: undefined, token: null, me: null, session: null, sessionId: null, mine: null }); render(); }
 function toast(msg, bad) { const t = h("div", { class: `toast${bad ? " bad" : ""}`, role: "status" }, msg); document.body.append(t); setTimeout(() => t.remove(), 3500); }
 const theme = { get: () => localStorage.getItem("cn_theme"), set(v) { localStorage.setItem("cn_theme", v); document.documentElement.setAttribute("data-theme", v); } };
 if (theme.get()) document.documentElement.setAttribute("data-theme", theme.get());
@@ -87,7 +87,7 @@ function loginView() {
     };
     startTurnstile();
     mount(card, h("h2", {}, challenge ? "Enter your code" : "Sign in or create your account"), h("label", { class: "f" }, "Work email"), email, !challenge && tsEl ? tsEl : null,
-      challenge ? [h("label", { class: "f" }, "Sign-in code"), code] : null, h("div", { class: "row" }, h("button", { class: "btn", onclick: go }, challenge ? "Continue" : "Email me a code")),
+      challenge ? [h("label", { class: "f" }, "Sign-in code"), code] : null, h("div", { class: "row" }, h("button", { class: "btn", onclick: go }, challenge ? "Continue" : "Email me a code"), !challenge && hasPasskeys() ? h("button", { class: "btn quiet", onclick: async () => { try { await passkeySignIn(); store.token = true; resumeOrRender(); } catch (e) { if (e.name !== "NotAllowedError") { note = e.message; noteBad = true; draw(); } } } }, "Sign in with a passkey") : null),
       note ? h("p", { class: noteBad ? "err" : "muted sm" }, note) : null, h("p", { class: "muted sm" }, "No wallet, token or password. Your email is never linked to any other account."));
     [email, code].forEach((i) => i && i.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); }));
   };
@@ -115,17 +115,45 @@ function topbar() {
     h("nav", { class: "nav", "aria-label": "Main" }, NAV.map(([k, l, ic]) => h("button", { class: store.view === k ? "on" : "", onclick: () => { store.view = k; store.menu = false; render(); } }, icon(ic), h("span", { class: "lbl" }, l), k === "intros" && store.pending ? h("span", { class: "badge" }, store.pending) : null))),
     h("div", { class: "me" }, h("button", { "aria-label": "Account menu", onclick: () => { store.menu = !store.menu; render(); } }, avatar(name, 34, false, photoOf(store.mine && store.mine[0]))), menu)));
 }
+// ---------- passkeys (WebAuthn) ----------
+const hasPasskeys = () => !!(window.PublicKeyCredential && navigator.credentials);
+const b64uToBuf = (s) => { s = s.replace(/-/g, "+").replace(/_/g, "/"); const p = atob(s + "=".repeat((4 - (s.length % 4)) % 4)); return Uint8Array.from(p, (c) => c.charCodeAt(0)).buffer; };
+const bufToB64u = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+async function addPasskey(label) {
+  const o = await post("/api/auth/passkey/register/options", {});
+  const pk = o.options; pk.challenge = b64uToBuf(pk.challenge); pk.user.id = b64uToBuf(pk.user.id); (pk.excludeCredentials || []).forEach((c) => { c.id = b64uToBuf(c.id); });
+  const cred = await navigator.credentials.create({ publicKey: pk });
+  const r = cred.response;
+  await post("/api/auth/passkey/register/verify", { challengeId: o.challengeId, label, response: { id: cred.id, rawId: bufToB64u(cred.rawId), type: cred.type, authenticatorAttachment: cred.authenticatorAttachment, clientExtensionResults: cred.getClientExtensionResults(), response: { clientDataJSON: bufToB64u(r.clientDataJSON), attestationObject: bufToB64u(r.attestationObject), transports: r.getTransports ? r.getTransports() : [] } } });
+  store.passkeys = undefined;
+}
+async function passkeySignIn() {
+  const o = await post("/api/auth/passkey/login/options", {});
+  const pk = o.options; pk.challenge = b64uToBuf(pk.challenge);
+  const cred = await navigator.credentials.get({ publicKey: pk });
+  const r = cred.response;
+  await post("/api/auth/passkey/login/verify", { challengeId: o.challengeId, response: { id: cred.id, rawId: bufToB64u(cred.rawId), type: cred.type, authenticatorAttachment: cred.authenticatorAttachment, clientExtensionResults: cred.getClientExtensionResults(), response: { clientDataJSON: bufToB64u(r.clientDataJSON), authenticatorData: bufToB64u(r.authenticatorData), signature: bufToB64u(r.signature), userHandle: r.userHandle ? bufToB64u(r.userHandle) : undefined } } });
+}
+const deviceName = () => { const u = navigator.userAgent; return (/iPhone|iPad/.test(u) ? "iPhone/iPad" : /Android/.test(u) ? "Android" : /Mac OS X/.test(u) ? "Mac" : /Windows/.test(u) ? "Windows PC" : "This device"); };
+function passkeyBanner() {
+  if (!hasPasskeys() || store.passkeys === undefined || store.passkeys.length || localStorage.getItem("cn_pk_dismiss")) return null;
+  const note = h("span", { class: "err" });
+  return h("div", { class: "banner pk" }, "Sign in faster next time: add a passkey to this device (fingerprint, face or screen lock; no email code). ",
+    h("button", { class: "btn sm", onclick: async () => { try { await addPasskey(deviceName()); toast("Passkey added."); render(); } catch (e) { if (e.name !== "NotAllowedError") note.textContent = " " + e.message; } } }, "Add a passkey"), " ",
+    h("button", { class: "btn quiet sm", onclick: () => { localStorage.setItem("cn_pk_dismiss", "1"); render(); } }, "Not now"), note);
+}
 async function render() {
   const app = $("#app");
   if (!store.token) { mount(app, loginView()); return; }
   try {
     if (!store.me) store.me = await op("account.me");
+    if (store.passkeys === undefined && hasPasskeys()) store.passkeys = (await op("passkey.list")).passkeys;
     const [mine, intros] = await Promise.all([op("profile.mine"), op("intro.list")]);
     store.mine = mine.profiles.filter((p) => p.kind === "person"); store.agentProfiles = mine.profiles.filter((p) => p.kind === "agent"); store.orgs = mine.organizations;
     store.pending = intros.incoming.filter((r) => r.status === "pending").length;
     const views = { discover: discoverView, profile: profileView, needs: needsView, intros: introsView, agents: agentsView, history: historyView };
     const content = await views[store.view]({ intros });
-    mount(app, store.me.synthetic ? h("div", { class: "banner" }, "SYNTHETIC DEMO ACCOUNT. Every person and organization here is fictional demo data.") : null, topbar(), h("main", { class: "wrap" }, content));
+    mount(app, store.me.synthetic ? h("div", { class: "banner" }, "SYNTHETIC DEMO ACCOUNT. Every person and organization here is fictional demo data.") : null, passkeyBanner(), topbar(), h("main", { class: "wrap" }, content));
   } catch (e) { if (store.token) mount(app, topbar(), h("main", { class: "wrap" }, h("div", { class: "card" }, h("p", { class: "err" }, e.message)))); }
 }
 
@@ -336,6 +364,12 @@ async function introsView({ intros: d }) {
     h("div", { class: "card" }, h("h3", {}, "Signed-in browsers"), sess.map((s) => h("div", { class: "item" }, h("strong", {}, s.label), s.current ? [" ", chip("this browser", "ok")] : null, h("div", { class: "muted sm" }, `since ${new Date(s.createdAt).toLocaleDateString()}`))),
       h("div", { class: "row" }, sess.length > 1 ? h("button", { class: "btn quiet sm", onclick: async () => { await op("session.revoke_others"); toast("Signed out everywhere else."); render(); } }, "Sign out other browsers") : null,
         h("button", { class: "btn quiet sm", onclick: async () => { await op("session.revoke_all"); logout(); } }, "Sign out everywhere"))));
+  if (hasPasskeys()) {
+    const pks = (await op("passkey.list")).passkeys; const err = h("p", { class: "err" });
+    side.append(h("div", { class: "card" }, h("h3", {}, "Passkeys"), pks.length ? pks.map((k) => h("div", { class: "item" }, h("strong", {}, k.label), k.synced ? [" ", chip("synced", "")] : null, h("div", { class: "muted sm" }, k.lastUsedAt ? `last used ${new Date(k.lastUsedAt).toLocaleDateString()}` : "not used yet"),
+        h("button", { class: "btn quiet sm", onclick: async () => { try { await op("passkey.remove", { passkeyId: k.passkeyId }); store.passkeys = undefined; render(); } catch (e) { err.textContent = e.message; } } }, "Remove"))) : h("p", { class: "muted sm" }, "No passkeys yet. A passkey lets you sign in with your fingerprint, face or screen lock instead of an emailed code."),
+      h("div", { class: "row" }, h("button", { class: "btn sm", onclick: async () => { try { await addPasskey(deviceName()); render(); } catch (e) { if (e.name !== "NotAllowedError") err.textContent = e.message; } } }, "Add a passkey")), err));
+  }
   root.append(h("div", {}, h("h2", {}, "Introductions"), tabs, body), side); return root;
 }
 
