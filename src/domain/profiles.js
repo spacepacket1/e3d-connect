@@ -136,8 +136,10 @@ function createProfiles({ db, clock }) {
     if (!ok) throw E.notFound("profile not found"); // not 403: do not confirm existence to non-owners
     return pf;
   }
-  function setPublished(p, { profileId, published }) {
+  function setPublished(p, { profileId, published, publicWeb }) {
     const pf = profileForEdit(p, profileId);
+    // New publications are members-only unless the owner also chooses the public web; republishing keeps the current audience.
+    const web = !published ? 0 : publicWeb === undefined ? (pf.published ? pf.public_web : 0) : publicWeb ? 1 : 0;
     if (published) {
       const caps = db.prepare("SELECT COUNT(*) n FROM capabilities WHERE profile_id = ? AND visibility = 'public'").get(pf.id).n;
       if (!pf.headline || !caps) throw E.invalid("publishing requires a headline and at least one public capability");
@@ -147,8 +149,8 @@ function createProfiles({ db, clock }) {
         if (!sp || !sp.published) throw E.invalid("publish your own profile first: an agent listing shows who sponsors it");
       }
     }
-    db.prepare("UPDATE profiles SET published = ?, published_at = ?, revision = revision + 1, updated_at = ? WHERE id = ?").run(published ? 1 : 0, published ? now() : null, now(), pf.id);
-    return { profileId: pf.id, published: !!published, slug: pf.slug };
+    db.prepare("UPDATE profiles SET published = ?, public_web = ?, published_at = ?, revision = revision + 1, updated_at = ? WHERE id = ?").run(published ? 1 : 0, web, published ? (pf.published ? pf.published_at : now()) : null, now(), pf.id);
+    return { profileId: pf.id, published: !!published, publicWeb: !!web, slug: pf.slug, kind: pf.kind };
   }
   function addCapability(p, { profileId, title, description, tags, availableFrom, minEngagementUsd, visibility = "public" }) {
     const pf = profileForEdit(p, profileId);
@@ -216,7 +218,7 @@ function createProfiles({ db, clock }) {
       hasPhoto: !!ph, photoUrl: ph && row.published ? `/photo/${row.slug}?v=${ph.sha256.slice(0, 12)}` : null, // draft photos are only previewable by the owner (profile.photo.get)
       id: row.id, kind: row.kind, slug: row.slug, displayName: row.display_name, headline: row.headline, summary: row.summary, location: row.location,
       membership: org && org.kind === "researched_external" ? "researched_external" : "registered_member",
-      published: !!row.published, revision: row.revision, synthetic: !!row.synthetic,
+      published: !!row.published, publicWeb: !!row.public_web, revision: row.revision, synthetic: !!row.synthetic,
       capabilities: caps.map((c) => ({ id: c.id, title: c.title, description: c.description, tags: parse(c.tags), availableFrom: c.available_from, minEngagementUsd: c.min_engagement_usd, visibility: seePrivate ? c.visibility : undefined })),
       evidence: evs.map((e) => ({ id: e.id, capabilityId: e.capability_id, kind: e.kind, title: e.title, summary: e.summary, url: e.url, tier: e.tier, verifiedBy: e.verified_by, visibility: seePrivate ? e.visibility : undefined })),
       ...(row.kind === "agent" ? (() => { const sp = sponsorPerson(row.account_id); return { agent: { operator: row.agent_operator, autonomy: row.agent_autonomy, sponsorStatement: row.sponsor_statement, sponsorAttestedAt: row.sponsor_attested_at, sponsor: sp ? { name: sp.display_name, slug: sp.published ? sp.slug : null, photoUrl: sp.published && db.prepare("SELECT 1 FROM profile_photos WHERE profile_id = ?").get(sp.id) ? `/photo/${sp.slug}` : null } : null } }; })() : {}),
@@ -266,9 +268,10 @@ function createProfiles({ db, clock }) {
   }
 
   // ---- public capability page (shareable) ---------------------------------------------------------------------------
-  function publicView(slug, { demo = false } = {}) {
+  // member: the caller is a signed-in member (used for photos shown inside the app); otherwise only the public web audience.
+  function publicView(slug, { demo = false, member = false } = {}) {
     const pf = db.prepare("SELECT * FROM profiles WHERE slug = ?").get(slug);
-    if (!pf || !pf.published || (pf.synthetic && !demo)) return null; // uniform 404 for anything not deliberately public
+    if (!pf || !pf.published || !(pf.public_web || member) || (pf.synthetic && !demo)) return null; // uniform 404 for anything not deliberately public
     return viewProfile({ accountId: null, synthetic: pf.synthetic, canPrivate: false }, pf.id);
   }
 

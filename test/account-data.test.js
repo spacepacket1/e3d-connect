@@ -62,7 +62,7 @@ test("delete: needs the exact email and a recent sign-in; then nothing is left t
   assert.equal(verifyChain(d.db).ok, true); assert.ok(d.db.prepare("SELECT 1 FROM audit_log WHERE op = 'account.delete' AND owner_account_id = ?").get(id));
   // the other party is intact, loses only the thread with the deleted person, and the buyer's profile is gone
   assert.equal(d.execute(prov, "intro.list", {}).incoming.length + d.execute(prov, "intro.list", {}).introductions.length, 0);
-  assert.equal(d.publicProfile(d.db.prepare("SELECT slug FROM profiles WHERE id = ?").get(pf.profileId).slug, {}) ? true : false, true);
+  assert.equal(d.db.prepare("SELECT COUNT(*) n FROM profiles WHERE id = ?").get(pf.profileId).n, 1, "the other person's profile is untouched");
   assert.equal(d.db.prepare("SELECT COUNT(*) n FROM profiles WHERE id = ?").get(bp.profileId).n, 0);
 });
 

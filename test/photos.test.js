@@ -64,6 +64,8 @@ test("photo flow: human sets, agents cannot, public only after publish, owner pr
     // publish -> public bytes with safe headers
     await t.post("/api/op/capability.add", { profileId: pf.profileId, title: "Contract review", description: "x", tags: ["contract"] }, me);
     assert.equal((await t.post("/api/op/profile.publish", { profileId: pf.profileId }, me)).status, 200);
+    assert.equal((await fetch(`${t.base}/photo/${pf.slug}`)).status, 404, "members-only publish is not public web");
+    assert.equal((await t.post("/api/op/profile.publish", { profileId: pf.profileId, publicWeb: true }, me)).status, 200);
     const r = await fetch(`${t.base}/photo/${pf.slug}`);
     assert.equal(r.status, 200); assert.equal(r.headers.get("content-type"), "image/png"); assert.equal(r.headers.get("x-content-type-options"), "nosniff"); assert.match(r.headers.get("content-security-policy"), /sandbox/);
     const pub = (await t.post("/api/op/profile.view", { profileId: pf.profileId }, other)).json.result;

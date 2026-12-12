@@ -18,6 +18,7 @@ const { SCOPES, ALL, DEFAULT_AGENT_SCOPES } = require("./scopes");
 const { createAuth } = require("./auth");
 const { createPasskeys } = require("./passkeys");
 const { createAccountData } = require("./account-data");
+const { createGrowth } = require("../lib/growth");
 const { appendAudit, verifyChain } = require("../lib/auditchain");
 const { withSuppression } = require("../adapters/suppress-mail");
 const { createProfiles } = require("./profiles");
@@ -36,6 +37,7 @@ function createDomain({ dbFile = ":memory:", clock = systemClock(), mailer: mail
   const photos = createPhotos({ db, clock, profiles });
   const passkeys = createPasskeys({ db, clock, auth, baseUrl });
   const accountData = createAccountData({ db, clock });
+  const growth = createGrowth({ db, clock });
 
   function recordUsage(p, op, { platformModel = false, inputTokens = 0, outputTokens = 0, latencyMs = 0, source = "estimate" } = {}) {
     const cost = Math.round(((inputTokens * RATE.inPerMTok) + (outputTokens * RATE.outPerMTok))); // micro-USD: tokens * USD/Mtok = micro-USD
@@ -63,6 +65,21 @@ function createDomain({ dbFile = ":memory:", clock = systemClock(), mailer: mail
     // Revocation also denies anything this delegate has queued.
     db.prepare("UPDATE queued_actions SET status = 'denied', result = ? WHERE delegate_id = ? AND status = 'queued'").run(JSON.stringify({ code: "unauthenticated", message: "delegation revoked" }), d.id);
     return { delegateId: d.id, status: "revoked" };
+  }
+
+  // ---- reports ------------------------------------------------------------------------------------------------------
+  function createReport(p, { targetRef, reason, detail }) {
+    const m = /^(profile|need):([A-Za-z0-9_-]{1,64})$/.exec(String(targetRef || ""));
+    if (!m) throw E.invalid("targetRef must look like profile:<id> or need:<id>");
+    if (!["spam", "impersonation", "misleading", "abusive", "other"].includes(reason)) throw E.invalid("reason must be spam, impersonation, misleading, abusive or other");
+    // you can only report what you are allowed to see (same uniform not_found as everywhere else)
+    if (m[1] === "profile") profiles.viewProfile(viewerFor(p), m[2]); else profiles.viewNeed(viewerFor(p), m[2]);
+    const lim = limiter.take("report_account", p.accountId); if (!lim.ok) throw E.rateLimited(lim.retryAfterMs);
+    const id = newId("rp"); const text = String(detail || "").replace(/[\u0000-\u0008\u000b-\u001f]/g, " ").slice(0, 1000);
+    db.prepare("INSERT INTO reports (id, reporter_account_id, target_ref, reason, detail, created_at) VALUES (?,?,?,?,?,?)").run(id, p.accountId, `${m[1]}:${m[2]}`, reason, text || null, clock.now());
+    const to = process.env.CONNECT_CONTACT_EMAIL;
+    if (to) Promise.resolve(mailer.send({ to, kind: "report", subject: `Connect report ${id}: ${reason}`, text: `Report ${id}\nTarget: ${m[1]}:${m[2]}\nReason: ${reason}\nReporter account: ${p.accountId}\n\n${text}`, meta: {} })).catch(() => {});
+    return { reported: true, reportId: id };
   }
 
   // ---- preferences / identity ---------------------------------------------------------------------------------------
@@ -100,7 +117,7 @@ function createDomain({ dbFile = ":memory:", clock = systemClock(), mailer: mail
     "profile.photo.clear": { humanOnly: true, mutates: true, run: (p, i) => photos.clearPhoto(p, i) },
     "profile.photo.get": { scope: "profile.read", run: (p, i) => photos.getOwnPhoto(p, i) },
     "agent_profile.create": { humanOnly: true, mutates: true, run: (p, i) => profiles.createAgentProfile(p, i) },
-    "profile.publish": { humanOnly: true, mutates: true, run: (p, i) => profiles.setPublished(p, { profileId: i.profileId, published: i.published !== false }) },
+    "profile.publish": { humanOnly: true, mutates: true, run: (p, i) => profiles.setPublished(p, { profileId: i.profileId, published: i.published !== false, publicWeb: i.publicWeb }) },
     "profile.view": { scope: "profile.read", run: (p, i) => profiles.viewProfile(viewerFor(p), i.profileId || i.slug) },
     "capability.add": { scope: "profile.write", mutates: true, run: (p, i) => profiles.addCapability(p, i) },
     "capability.remove": { scope: "profile.write", mutates: true, run: (p, i) => profiles.removeCapability(p, i) },
@@ -122,6 +139,7 @@ function createDomain({ dbFile = ":memory:", clock = systemClock(), mailer: mail
     "intro.list": { scope: "profile.read", run: (p) => intros.list(p) },
     "intro.respond": { scope: "intro.respond", mutates: true, idempotent: true, run: (p, i) => intros.respond(p, i) },
     "intro.withdraw": { scope: "intro.request", mutates: true, run: (p, i) => intros.withdraw(p, i) },
+    "report.create": { humanOnly: true, mutates: true, run: (p, i) => createReport(p, i) },
     "account.export": { humanOnly: true, run: (p) => accountData.exportAccount(p) },
     "account.delete": { humanOnly: true, mutates: true, run: (p, i) => accountData.deleteAccount(p, i) },
     "passkey.list": { humanOnly: true, run: (p) => ({ passkeys: passkeys.list(p) }) },
@@ -177,6 +195,7 @@ function createDomain({ dbFile = ":memory:", clock = systemClock(), mailer: mail
       const res = op.run(p, input, trusted);
       if (key) db.prepare("INSERT OR IGNORE INTO idempotency_keys VALUES (?,?,?,?,?)").run(p.accountId, opName, key, JSON.stringify(res), clock.now());
       if (op.mutates || p.actor === "agent") audit(p, opName, targetOf(input), "ok", null);
+      try { growth.record(p, opName, input, res); } catch { /* measurement must never break an operation */ }
       return res;
     } catch (err) {
       if (p && p.accountId) audit(p, opName, targetOf(input), err instanceof DomainError && ["forbidden", "unauthenticated", "cannot_send"].includes(err.code) ? "denied" : "error", err.code || err.message);
@@ -195,6 +214,12 @@ function createDomain({ dbFile = ":memory:", clock = systemClock(), mailer: mail
     const ctx = search.interpretContext(p, input.sessionId);
     const t0 = Date.now();
     let trusted = { limited: true };
+    // Global daily cap on hosted-model calls (a free service needs a budget ceiling). Over the cap, searches still work on the rules interpreter.
+    const dayStart = clock.now() - (clock.now() % 86_400_000), cap = Number(process.env.CONNECT_MODEL_DAILY_CAP || 2000);
+    if (db.prepare("SELECT COUNT(*) n FROM usage_events WHERE platform_model = 1 AND ts >= ?").get(dayStart).n >= cap) {
+      if (!domain.capWarnedDay || domain.capWarnedDay !== dayStart) { domain.capWarnedDay = dayStart; console.error(`[model] daily cap of ${cap} hosted-model calls reached; using the rules interpreter until tomorrow (UTC)`); }
+      return execute(principal, opName, { sessionId: input.sessionId, prompt: input.prompt }, { limited: true, adapter: `${model.name}+capped` });
+    }
     try {
       const r = await model.interpretAsync({ prompt: String(input.prompt || "").slice(0, 2000), ctx });
       search.validatePlan(r.plan, ctx.shownCount); // a malformed plan is a provider failure, not the user's error

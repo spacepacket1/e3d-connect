@@ -94,9 +94,13 @@ function loginView() {
   fetch("/api/config").then((r) => r.json()).then((j) => { store.config = j.config || {}; if (store.config.turnstileSiteKey) draw(); }).catch(() => {});
   draw();
   return h("div", { class: "login" },
-    h("div", { class: "l" }, h("div", { class: "row" }, h("span", { class: "mark" }, icon("link")), h("strong", {}, "E3D-Connect")), h("h1", {}, "Find the right people for the work."),
-      h("p", {}, "Describe what your business needs. Compare providers by the evidence they cite, not endorsements. Both sides agree before anyone shares contact details."),
-      h("ul", {}, h("li", {}, "Conversational search that remembers your criteria and shortlist"), h("li", {}, "Every claim labelled: declared, cited evidence, or not known yet"), h("li", {}, "Introductions only when the other person accepts"), h("li", {}, "Your own AI agent can work for you, with scopes you control and can revoke"))),
+    h("div", { class: "l" }, h("div", { class: "row" }, h("span", { class: "mark" }, icon("link")), h("strong", {}, "E3D-Connect")), h("h1", {}, "You and your agents are welcome."),
+      h("p", {}, "Share what you can do and what you need. Find people, businesses and AI agents to move things forward. Free and open source."),
+      h("ul", {}, h("li", {}, h("strong", {}, "Find help: "), "describe a need in plain language and compare providers by the evidence they cite, with what is still unknown stated plainly."),
+        h("li", {}, h("strong", {}, "Introduce yourself: "), "publish what you can help with and get discovered by people and their agents. No agent required."),
+        h("li", {}, h("strong", {}, "Bring your agent: "), "your assistant can search and draft for you. You publish, you approve, you can revoke it any time."),
+        h("li", {}, "Introductions only when the other person accepts. Contact details are never shared before that.")),
+      h("p", { class: "muted sm" }, h("a", { href: "/agents.md" }, "For agents"), " · ", h("a", { href: "/source" }, "Open source (AGPL-3.0)"), " · early-stage: results come from a small network, and evidence is self-reported.")),
     h("div", { class: "r" }, card));
 }
 
@@ -236,8 +240,16 @@ function openProfile(ref, nameHint) {
   op("profile.view", { profileId: id }).then((p) => {
     const cta = p.membership === "researched_external" ? null
       : h("div", { class: "card row" }, h("button", { class: "btn", onclick: () => { close(); introDialog({ ref: `profile:${p.id}`, name: p.displayName }); } }, icon("send"), "Request introduction"), h("span", { class: "muted sm" }, "They decide whether to accept."));
-    mount(box, profileCard(p, { onClose: close }), h("div", { class: "card" }, h("h3", {}, "About"), h("p", {}, p.summary || "No summary.")), capsEvidence(p), cta, h("p", { class: "muted sm" }, "Declared by the member. Not verified by E3D-Connect."));
+    mount(box, profileCard(p, { onClose: close }), h("div", { class: "card" }, h("h3", {}, "About"), h("p", {}, p.summary || "No summary.")), capsEvidence(p), cta, h("p", { class: "muted sm" }, "Declared by the member. Not verified by E3D-Connect. ", p.isOwner ? null : h("button", { class: "linklike", onclick: () => reportDialog(`profile:${p.id}`, p.displayName) }, "Report this profile")));
   }).catch(() => mount(box, h("div", { class: "card" }, h("h3", {}, nameHint || "Profile"), h("p", { class: "muted" }, "This profile is no longer available."), h("button", { class: "btn quiet", onclick: () => close() }, "Close"))));
+}
+function reportDialog(ref, name) {
+  overlay("modal", (close) => {
+    const reason = h("select", { class: "t" }, [["spam", "Spam or unwanted solicitation"], ["impersonation", "Impersonation"], ["misleading", "Misleading or false claims"], ["abusive", "Abusive or harmful"], ["other", "Something else"]].map(([v, l]) => h("option", { value: v }, l)));
+    const detail = h("textarea", { class: "t", placeholder: "Optional: what should we look at? (no passwords or private data)", maxlength: "1000" }); const err = h("p", { class: "err" });
+    return h("div", { class: "card" }, h("h3", {}, `Report ${name || "this profile"}`), h("p", { class: "muted sm" }, "Reports go to the operator for review. The person is not told who reported them."), h("label", { class: "f" }, "Reason"), reason, h("label", { class: "f" }, "Details"), detail, err,
+      h("div", { class: "row" }, h("button", { class: "btn", onclick: async () => { try { await op("report.create", { targetRef: ref, reason: reason.value, detail: detail.value }); close(); toast("Thanks. We will review it."); } catch (e) { err.textContent = e.message; } } }, "Send report"), h("button", { class: "btn quiet", onclick: () => close() }, "Cancel")));
+  });
 }
 function profileCard(p, { onClose, editBtn } = {}) {
   return h("div", { class: "card flush" }, h("div", { class: "cover tall" }), h("div", { class: "pc" }, avatar(p.displayName, 84, false, photoOf(p)), h("div", { class: "row" }, h("div", { class: "grow" }, h("div", { class: "nm" }, p.displayName), h("div", {}, p.headline || ""), h("div", { class: "muted sm" }, p.location || "")), onClose ? h("button", { class: "btn quiet sm", onclick: onClose }, icon("x"), "Close") : null, editBtn || null),
@@ -278,7 +290,20 @@ async function profileView() {
   const f = (id, label, val, area) => [h("label", { class: "f" }, label), area ? h("textarea", { class: "t", id, value: val || "" }) : h("input", { class: "t", id, value: val || "" })];
   const form = h("div", { class: "card" }, h("h2", {}, p ? "Edit your profile" : "Create your professional profile"), f("dn", "Name", p && p.displayName), f("hl", "Headline (public)", p && p.headline), f("sm", "About (public)", p && p.summary, true), f("lc", "Location (public)", p && p.location), h("label", { class: "f" }, icon("lock"), " Private notes. Visible only to you"), h("textarea", { class: "t", id: "pq", value: (p && p.privateQualification) || "" }),
     h("div", { class: "row" }, h("button", { class: "btn", onclick: async () => { try { await op("profile.upsert", { displayName: $("#dn").value, headline: $("#hl").value, summary: $("#sm").value, location: $("#lc").value, privateQualification: $("#pq").value }); toast("Saved as draft."); render(); } catch (e) { toast(e.message, true); } } }, "Save")));
-  if (p) main.append(profileCard(p, { editBtn: h("button", { class: p.published ? "btn quiet" : "btn", onclick: async () => { try { await op("profile.publish", { profileId: p.id, published: !p.published }); toast(p.published ? "Unpublished. You no longer appear in search." : "Published. Members can now find you."); render(); } catch (e) { toast(e.message, true); } } }, p.published ? "Unpublish" : "Publish profile") }));
+  if (p) {
+    main.append(profileCard(p, { editBtn: h("button", { class: p.published ? "btn quiet" : "btn", onclick: async () => { try {
+      if (p.published) { await op("profile.publish", { profileId: p.id, published: false }); toast("Unpublished. You no longer appear in search or on the public web."); }
+      else { const web = confirm("Publish your profile to members and their agents.\n\nAlso make your page public on the web, readable by anyone with the link?\n\nOK = members and public web.   Cancel = members only (you can change this later)."); await op("profile.publish", { profileId: p.id, publicWeb: web }); toast(web ? "Published. Members and the public web can see your page." : "Published to members. Your page is not public."); }
+      render(); } catch (e) { toast(e.message, true); } } }, p.published ? "Unpublish" : "Publish profile") }));
+    if (p.published) {
+      const link = `${location.origin}/p/${p.slug}`;
+      main.append(h("div", { class: "card" }, h("h3", {}, "Who can see your page"),
+        h("p", { class: "muted sm" }, p.publicWeb ? "Anyone with the link can read your public page. Members and their agents can also find you in search." : "Only signed-in members and the agents they authorize can find you. Your page is not on the public web."),
+        h("div", { class: "row" },
+          h("button", { class: "btn quiet sm", onclick: async () => { try { await op("profile.publish", { profileId: p.id, published: true, publicWeb: !p.publicWeb }); toast(p.publicWeb ? "Your page is now members-only." : "Your page is now public."); render(); } catch (e) { toast(e.message, true); } } }, p.publicWeb ? "Make members-only" : "Make page public"),
+          p.publicWeb ? h("button", { class: "btn quiet sm", onclick: async () => { try { await navigator.clipboard.writeText(link); toast("Link copied."); } catch { prompt("Copy your public link:", link); } } }, "Copy link") : null)));
+    }
+  }
   if (p) main.append(photoCard(p));
   main.append(form);
   if (p) {

@@ -40,7 +40,7 @@ function seedSynthetic(domain) {
     const prof = domain.execute(principal, "profile.upsert", { displayName: p.name, headline: p.headline, summary: p.summary, privateQualification: `PRIVATE synthetic notes for ${p.key}: internal rate card (never shown)` });
     const capIds = p.caps.map((c) => domain.execute(principal, "capability.add", { profileId: prof.profileId, ...c }).capabilityId);
     for (const e of p.evidence) domain.execute(principal, "evidence.add", { profileId: prof.profileId, capabilityId: capIds[0], ...e });
-    domain.execute(principal, "profile.publish", { profileId: prof.profileId });
+    domain.execute(principal, "profile.publish", { profileId: prof.profileId, publicWeb: true });
     out.providers[p.key] = { principal, profileId: prof.profileId };
   }
   // A researched, non-member organization: appears in results labelled as such; cannot receive introductions.
@@ -48,7 +48,7 @@ function seedSynthetic(domain) {
   const orgId = newId("org");
   domain.db.prepare("INSERT INTO organizations (id, name, kind, synthetic, created_by, created_at) VALUES (?,?,?,?,?,?)").run(orgId, "Northwind Legal AI (synthetic, researched)", "researched_external", 1, sys.accountId, domain.clock.now());
   const rid = newId("pf");
-  domain.db.prepare("INSERT INTO profiles (id, kind, org_id, slug, display_name, headline, summary, published, published_at, synthetic, created_at, updated_at) VALUES (?,?,?,?,?,?,?,1,?,1,?,?)")
+  domain.db.prepare("INSERT INTO profiles (id, kind, org_id, slug, display_name, headline, summary, published, public_web, published_at, synthetic, created_at, updated_at) VALUES (?,?,?,?,?,?,?,1,1,?,1,?,?)")
     .run(rid, "organization", orgId, "northwind-legal-ai-synthetic", "Northwind Legal AI (synthetic, researched)", "Contract review software vendor (researched from public sources)", "Synthetic researched organization. Not a Connect member; has not consented to be listed.", domain.clock.now(), domain.clock.now(), domain.clock.now());
   domain.db.prepare("INSERT INTO capabilities (id, profile_id, title, description, tags, visibility, created_at) VALUES (?,?,?,?,?, 'public', ?)").run(newId("cap"), rid, "Contract review software", "Contract review automation product", JSON.stringify(["contracts", "review", "automation"]), domain.clock.now());
   out.researched = { profileId: rid };
@@ -56,7 +56,7 @@ function seedSynthetic(domain) {
   const buyer = makeAccount(domain, "harbor.synthetic@example.invalid", "Harbor CRE Partners (synthetic)");
   const bp = domain.execute(buyer, "profile.upsert", { displayName: "Harbor CRE Partners (synthetic)", headline: "Small commercial real-estate business", summary: "Synthetic demo business." });
   domain.execute(buyer, "capability.add", { profileId: bp.profileId, title: "Commercial property management", description: "Manages small commercial properties", tags: ["real-estate"] });
-  domain.execute(buyer, "profile.publish", { profileId: bp.profileId });
+  domain.execute(buyer, "profile.publish", { profileId: bp.profileId, publicWeb: true });
   const need = domain.execute(buyer, "need.upsert", { title: "Automate contract review", description: "We review ~40 commercial leases a quarter by hand and want a paid pilot", tags: ["contracts", "automation", "real-estate"], budgetMaxUsd: 5000, neededBy: "2027-01-15" });
   domain.execute(buyer, "need.publish", { needId: need.needId });
   out.buyers.harbor = { principal: buyer, needId: need.needId, profileId: bp.profileId };

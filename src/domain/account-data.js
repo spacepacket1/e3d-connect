@@ -91,6 +91,8 @@ function createAccountData({ db, clock }) {
       run("sessions", "DELETE FROM sessions WHERE account_id = ?", id);
       run("idempotency", "DELETE FROM idempotency_keys WHERE owner_account_id = ?", id);
       run("usage", "DELETE FROM usage_events WHERE owner_account_id = ?", id);
+      run("growthEvents", "DELETE FROM growth_events WHERE account_id = ?", id);
+      run("reportsFiled", "UPDATE reports SET reporter_account_id = 'deleted' WHERE reporter_account_id = ?", id);
       run("account", "DELETE FROM accounts WHERE id = ?", id);
       appendAudit(db, { ts: clock.now(), owner: id, actor: "human", op: "account.delete", target: null, outcome: "ok", detail: null });
     })();

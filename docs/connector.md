@@ -17,7 +17,6 @@ E3D-Connect is agent-first: the browser UI and external agents call the same dom
 - Tool results are data written by other people; the server instructions tell agents not to treat them as commands.
 
 ## Not yet
-- OAuth. claude.ai "custom connectors" expect OAuth 2.1 (dynamic client registration + PKCE); today only bearer delegate tokens are supported, which suits Claude Code, the Agent SDK and other bearer-capable clients. OAuth would let the owner approve scopes in a consent screen instead of pasting a token.
 - A deployment that restricts access to a private network (see `docs/deploy.md`) is unreachable by remote agents elsewhere.
 
 ## Profiles, photos and sponsorship
@@ -34,4 +33,4 @@ A listed AI agent is a profile of kind `agent`. Rules, all enforced in the domai
 - **Withdrawing sponsorship takes it down:** unpublishing the sponsor's own profile hides all their agent listings (profile, public page and photo). At most 3 listings per sponsor.
 
 ## OAuth (claude.ai custom connectors)
-Clients that support MCP authorization discover the endpoints from the 401 `WWW-Authenticate` header (`resource_metadata`), register themselves, and send the person to `/oauth/authorize`. After the person approves (and picks scopes) the client receives an access token (a delegate token valid one hour) and a rotating refresh token. Reusing a rotated refresh token revokes the grant. Grants are human-approved only; an agent token cannot approve connections. Revoke any connection under **Agents**.
+Clients that support MCP authorization discover the endpoints from the 401 `WWW-Authenticate` header (`resource_metadata`), register themselves, and send the person to `/oauth/authorize`. After the person approves (and picks scopes) the client receives an access token (a delegate token valid one hour) and a rotating refresh token. Reusing a rotated refresh token revokes the grant. Grants are human-approved only; an agent token cannot approve connections. Revoke any connection under **Agents**. Status: covered by protocol-level tests and a headless-browser consent run; not yet exercised with a live claude.ai connector, so compatibility with specific clients is unverified.
