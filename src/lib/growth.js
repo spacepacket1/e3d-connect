@@ -4,7 +4,7 @@
 // contact details, tokens or assistant context: just a type, a time, the internal account id and who acted. Kept apart from the
 // security audit log. Synthetic accounts are flagged so reports can exclude them.
 //   profile_published, agent_listing_published, need_published, connection_authorized, first_successful_agent_operation,
-//   search_completed, intro_requested, intro_accepted
+//   search_completed, intro_requested, intro_accepted, useful_conversation_reported
 function createGrowth({ db, clock }) {
   const acct = db.prepare("SELECT synthetic FROM accounts WHERE id = ?");
   const insert = db.prepare("INSERT INTO growth_events (ts, type, account_id, actor, synthetic) VALUES (?,?,?,?,?)");
@@ -16,6 +16,7 @@ function createGrowth({ db, clock }) {
     else if (op === "delegate.create") emit("connection_authorized", p);
     else if (op === "search.prompt") emit("search_completed", p);
     else if (op === "intro.request") emit("intro_requested", p);
+    else if (op === "intro.feedback" && res && res.useful) emit("useful_conversation_reported", p);
     else if (op === "intro.respond" && res && res.status === "accepted") emit("intro_accepted", p);
     if (p.actor === "agent" && !hasAgentEvent.get(p.accountId)) emit("first_successful_agent_operation", p);
   }
@@ -40,6 +41,7 @@ function summary(db, { sinceMs = 0 } = {}) {
     realAccounts: real.length, events: ev,
     activation: { profileWithin7d: profileAct, demandWithin7d: needAct, agentConnectedAndWorking: agentAct },
     repeatUse: { accountsWithMeaningfulOpsInTwoOrMoreWeeks: weeks.filter((r) => r.w >= 2).length },
+    usefulConversations: db.prepare("SELECT COUNT(*) n FROM intro_feedback f JOIN accounts a ON a.id = f.account_id WHERE a.synthetic = 0 AND f.useful = 1").get().n,
     openReports: db.prepare("SELECT COUNT(*) n FROM reports WHERE status = 'open'").get().n,
     note: "Accepted introductions are not proof of a useful conversation; copied links are not shares; listings are not unique humans or active agents."
   };

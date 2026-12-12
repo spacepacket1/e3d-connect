@@ -103,3 +103,21 @@ test("HTTP: a members-only profile has no public page or public photo, but signe
     assert.equal((await fetch(`${base}/p/${pf.slug}`)).status, 404); assert.equal((await fetch(`${base}/photo/${pf.slug}`)).status, 404);
   } finally { await new Promise((r) => app.close(r)); delete process.env.CONNECT_BASE_URL; }
 });
+
+test("introductions: agent attribution shown to the recipient, and only participants of an accepted introduction can say it was useful", async () => {
+  const ctx = newDomain(); const { d, mailer } = ctx; const a = await mk(ctx, "a@example.com"), b = await mk(ctx, "b@example.com"), c = await mk(ctx, "c@example.com");
+  const pf = publishable(d, b, "Bob Provider"); d.execute(b, "profile.publish", { profileId: pf.profileId });
+  const an = d.execute(a, "need.upsert", { title: "Contract help", description: "need a contract review project", tags: ["contracts"] }); d.execute(a, "need.publish", { needId: an.needId });
+  const dg = d.execute(a, "delegate.create", { name: "Alice Assistant", scopes: ["profile.read", "search.run", "intro.request"] }); const ag = d.auth.authenticate(dg.token);
+  const r = d.execute(ag, "intro.request", { toRef: `profile:${pf.profileId}`, purpose: "I would like to discuss a contract review project" });
+  await new Promise((x) => setImmediate(x));
+  assert.match(mailer.last("intro_request").text, /through their connected assistant “Alice Assistant”/);
+  assert.equal(d.execute(b, "intro.list", {}).incoming[0].requestedByAgentName, "Alice Assistant");
+  assert.equal(code(() => d.execute(a, "intro.feedback", { requestId: r.requestId, useful: true })), "not_found", "not accepted yet");
+  d.execute(b, "intro.respond", { requestId: r.requestId, decision: "accept" });
+  assert.equal(code(() => d.execute(c, "intro.feedback", { requestId: r.requestId, useful: true })), "not_found", "outsiders cannot");
+  assert.equal(code(() => d.execute(ag, "intro.feedback", { requestId: r.requestId, useful: true })), "forbidden", "agents cannot");
+  d.execute(a, "intro.feedback", { requestId: r.requestId, useful: true }); d.execute(a, "intro.feedback", { requestId: r.requestId, useful: false }); d.execute(b, "intro.feedback", { requestId: r.requestId, useful: true });
+  assert.equal(d.execute(a, "intro.list", {}).introductions[0].usefulConversation, false);
+  assert.equal(summary(d.db).usefulConversations, 1);
+});

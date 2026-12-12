@@ -68,7 +68,7 @@ function createIntros({ db, clock, profiles, limiter, mailer, secret, baseUrl })
     const rcpt = acct(recipient);
     // Notice contains the purpose and which fields WOULD be shared; never the requester's contact details.
     mailer.send({ to: rcpt.email, kind: "intro_request", subject: "Someone would like an introduction on E3D-Connect",
-      text: `${displayOf(p.accountId)} asks for an introduction${pf.kind === "agent" ? ` to your AI agent listing “${pf.display_name}” (you are its sponsor and answer for it)` : ""}: “${text}”\nIf you accept they would share: ${fields.join(", ") || "nothing beyond this message"}.\nReview: ${baseUrl}/#/introductions\nNo contact details are released unless you accept. Decline without logging in: ${baseUrl}/api/intro/decline?request=${id}&t=${decline}`, meta: { requestId: id } }).catch(() => {});
+      text: `${displayOf(p.accountId)}${p.actor === "agent" ? ` (through their connected assistant “${p.delegateName}”, acting for them)` : ""} asks for an introduction${pf.kind === "agent" ? ` to your AI agent listing “${pf.display_name}” (you are its sponsor and answer for it)` : ""}: “${text}”\nIf you accept they would share: ${fields.join(", ") || "nothing beyond this message"}.\nReview: ${baseUrl}/#/introductions\nNo contact details are released unless you accept. Decline without logging in: ${baseUrl}/api/intro/decline?request=${id}&t=${decline}`, meta: { requestId: id } }).catch(() => {});
     return { requestId: id, status: "pending", requestedBy: p.actor === "agent" ? { agent: p.delegateName, onBehalfOf: p.accountId } : { human: p.accountId } };
   }
 
@@ -78,7 +78,8 @@ function createIntros({ db, clock, profiles, limiter, mailer, secret, baseUrl })
 
   const view = (r, side) => {
     const base = { id: r.id, status: r.status, purpose: r.purpose, sharedFields: parse(r.shared_fields), createdAt: r.created_at, respondedAt: r.responded_at, declineReason: side === "requester" ? undefined : r.decline_reason,
-      requestedByAgent: r.requested_by_delegate ? true : false };
+      requestedByAgent: r.requested_by_delegate ? true : false,
+      ...(r.requested_by_delegate ? { requestedByAgentName: (db.prepare("SELECT name FROM agent_delegates WHERE id = ?").get(r.requested_by_delegate) || {}).name || "connected assistant" } : {}) };
     const tp = db.prepare("SELECT kind, display_name FROM profiles WHERE id = ?").get(r.to_profile_id);
     const forAgent = tp && tp.kind === "agent" ? { forAgentProfile: tp.display_name } : {}; // the sponsor decides for their agent's listing
     if (side === "recipient") return { ...base, ...forAgent, from: displayOf(r.requester_account_id), direction: "incoming" };
@@ -88,7 +89,7 @@ function createIntros({ db, clock, profiles, limiter, mailer, secret, baseUrl })
     const out = db.prepare("SELECT * FROM intro_requests WHERE requester_account_id = ? ORDER BY created_at DESC, id").all(p.accountId).map((r) => view(r, "requester"));
     const inc = db.prepare("SELECT * FROM intro_requests WHERE recipient_account_id = ? ORDER BY created_at DESC, id").all(p.accountId).map((r) => view(r, "recipient"));
     const intros = db.prepare("SELECT i.*, r.requester_account_id, r.recipient_account_id FROM introductions i JOIN intro_requests r ON r.id = i.request_id WHERE i.account_a = ? OR i.account_b = ?").all(p.accountId, p.accountId)
-      .map((i) => ({ introductionId: i.id, requestId: i.request_id, released: parse(i.released, {})[p.accountId] || {}, createdAt: i.created_at }));
+      .map((i) => ({ introductionId: i.id, requestId: i.request_id, usefulConversation: (() => { const f = db.prepare("SELECT useful FROM intro_feedback WHERE request_id = ? AND account_id = ?").get(i.request_id, p.accountId); return f ? !!f.useful : null; })(), released: parse(i.released, {})[p.accountId] || {}, createdAt: i.created_at }));
     return { outgoing: out, incoming: inc, introductions: intros };
   }
 
@@ -125,6 +126,14 @@ function createIntros({ db, clock, profiles, limiter, mailer, secret, baseUrl })
   }
   function existing(r, p) { const i = db.prepare("SELECT id FROM introductions WHERE request_id = ?").get(r.id); return { requestId: r.id, status: r.status, ...(i ? { introductionId: i.id } : {}), duplicate: true }; }
 
+  function feedback(p, { requestId, useful }) {
+    const r = db.prepare("SELECT * FROM intro_requests WHERE id = ?").get(requestId);
+    if (!r || (r.requester_account_id !== p.accountId && r.recipient_account_id !== p.accountId) || r.status !== "accepted") throw E.notFound("introduction not found");
+    if (typeof useful !== "boolean") throw E.invalid("useful must be true or false");
+    db.prepare("INSERT INTO intro_feedback (request_id, account_id, useful, created_at) VALUES (?,?,?,?) ON CONFLICT(request_id, account_id) DO UPDATE SET useful = excluded.useful, created_at = excluded.created_at").run(requestId, p.accountId, useful ? 1 : 0, now());
+    return { requestId, useful };
+  }
+
   function withdraw(p, { requestId }) {
     const r = db.prepare("SELECT * FROM intro_requests WHERE id = ?").get(requestId);
     if (!r || r.requester_account_id !== p.accountId) throw E.notFound("request not found");
@@ -143,6 +152,6 @@ function createIntros({ db, clock, profiles, limiter, mailer, secret, baseUrl })
     return { status: db.prepare("SELECT status FROM intro_requests WHERE id = ?").get(r.id).status };
   }
 
-  return { request, list, respond, withdraw, declineByToken };
+  return { request, list, respond, withdraw, declineByToken, feedback };
 }
 module.exports = { createIntros };
