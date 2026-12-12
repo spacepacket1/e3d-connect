@@ -4,7 +4,7 @@
 // contact details, tokens or assistant context: just a type, a time, the internal account id and who acted. Kept apart from the
 // security audit log. Synthetic accounts are flagged so reports can exclude them.
 //   profile_published, agent_listing_published, need_published, connection_authorized, first_successful_agent_operation,
-//   search_completed, intro_requested, intro_accepted, useful_conversation_reported
+//   search_completed, intro_requested, intro_accepted, useful_conversation_reported, second_opinion_run
 function createGrowth({ db, clock }) {
   const acct = db.prepare("SELECT synthetic FROM accounts WHERE id = ?");
   const insert = db.prepare("INSERT INTO growth_events (ts, type, account_id, actor, synthetic) VALUES (?,?,?,?,?)");

@@ -19,6 +19,8 @@ const { createAuth } = require("./auth");
 const { createPasskeys } = require("./passkeys");
 const { createAccountData } = require("./account-data");
 const { createGrowth } = require("../lib/growth");
+const { createPilot } = require("./pilot");
+const { createPilotClient } = require("../adapters/pilot");
 const { appendAudit, verifyChain } = require("../lib/auditchain");
 const { withSuppression } = require("../adapters/suppress-mail");
 const { createProfiles } = require("./profiles");
@@ -28,7 +30,7 @@ const { createIntros } = require("./intros");
 
 const RATE = { inPerMTok: Number(process.env.CONNECT_RATE_IN_USD_PER_MTOK || 0), outPerMTok: Number(process.env.CONNECT_RATE_OUT_USD_PER_MTOK || 0) };
 
-function createDomain({ dbFile = ":memory:", clock = systemClock(), mailer: mailerIn = sesFromEnv() || createDevMailer(), model = process.env.ANTHROPIC_API_KEY ? createClaudeModel() : createDevModel(), secret = process.env.CONNECT_SECRET || "dev-only-secret-change-me", baseUrl = process.env.CONNECT_BASE_URL || "http://localhost:8820", db: provided } = {}) {
+function createDomain({ pilotClient = createPilotClient(), dbFile = ":memory:", clock = systemClock(), mailer: mailerIn = sesFromEnv() || createDevMailer(), model = process.env.ANTHROPIC_API_KEY ? createClaudeModel() : createDevModel(), secret = process.env.CONNECT_SECRET || "dev-only-secret-change-me", baseUrl = process.env.CONNECT_BASE_URL || "http://localhost:8820", db: provided } = {}) {
   const db = provided || openDb(dbFile);
   const mailer = withSuppression(mailerIn, db);
   const limiter = createRateLimiter(db, () => clock.now());
@@ -38,6 +40,7 @@ function createDomain({ dbFile = ":memory:", clock = systemClock(), mailer: mail
   const passkeys = createPasskeys({ db, clock, auth, baseUrl });
   const accountData = createAccountData({ db, clock });
   const growth = createGrowth({ db, clock });
+  let pilot; // built after viewerFor exists
 
   function recordUsage(p, op, { platformModel = false, inputTokens = 0, outputTokens = 0, latencyMs = 0, source = "estimate" } = {}) {
     const cost = Math.round(((inputTokens * RATE.inPerMTok) + (outputTokens * RATE.outPerMTok))); // micro-USD: tokens * USD/Mtok = micro-USD
@@ -109,6 +112,7 @@ function createDomain({ dbFile = ":memory:", clock = systemClock(), mailer: mail
   // ---- operation registry -------------------------------------------------------------------------------------------
   // scope: required delegate scope; humanOnly: never available to agents; idempotent: honours idempotencyKey; mutates: audited as write.
   const viewerFor = (p) => ({ accountId: p.accountId, synthetic: profiles.acct(p.accountId).synthetic, canPrivate: p.actor === "human" || p.scopes.has("private.read") });
+  pilot = createPilot({ db, clock, secret, search, profiles, viewerFor, client: pilotClient });
   const OPS = {
     "account.me": { scope: "profile.read", run: (p) => { const a = profiles.acct(p.accountId); return { accountId: a.id, email: a.email, synthetic: !!a.synthetic, actor: p.actor, delegate: p.delegateName || null, scopes: p.actor === "agent" ? [...p.scopes] : ["*"] }; } },
     "profile.mine": { scope: "profile.read", run: (p) => ({ profiles: profiles.myProfiles(p, viewerFor(p).canPrivate), organizations: profiles.listOrgs(p) }) },
@@ -140,6 +144,12 @@ function createDomain({ dbFile = ":memory:", clock = systemClock(), mailer: mail
     "intro.respond": { scope: "intro.respond", mutates: true, idempotent: true, run: (p, i) => intros.respond(p, i) },
     "intro.feedback": { humanOnly: true, mutates: true, run: (p, i) => intros.feedback(p, i) },
     "intro.withdraw": { scope: "intro.request", mutates: true, run: (p, i) => intros.withdraw(p, i) },
+    "pilot.status": { humanOnly: true, run: (p) => pilot.status(p) },
+    "pilot.connect": { humanOnly: true, mutates: true, run: (p, i) => pilot.connect(p, i) },
+    "pilot.disconnect": { humanOnly: true, mutates: true, run: (p) => pilot.disconnect(p) },
+    // network operations: handled in executeAsync (authorization is the same; the sync path must never run them)
+    "pilot.quote": { humanOnly: true, run: () => { throw E.invalid("pilot.quote is only available over the network API"); } },
+    "pilot.run": { humanOnly: true, mutates: true, run: () => { throw E.invalid("pilot.run is only available over the network API"); } },
     "report.create": { humanOnly: true, mutates: true, run: (p, i) => createReport(p, i) },
     "account.export": { humanOnly: true, run: (p) => accountData.exportAccount(p) },
     "account.delete": { humanOnly: true, mutates: true, run: (p, i) => accountData.deleteAccount(p, i) },
@@ -207,6 +217,7 @@ function createDomain({ dbFile = ":memory:", clock = systemClock(), mailer: mail
   // Async entry point for HTTP/MCP. Identical authorization; a paid model interpretation (if the adapter has one) happens only
   // after authorization and the search rate limit, and falls back to the rules interpreter if the provider fails.
   async function executeAsync(principal, opName, input = {}) {
+    if (opName === "pilot.quote" || opName === "pilot.run") return executePilot(principal, opName, input);
     if (opName !== "search.prompt" || typeof model.interpretAsync !== "function") return execute(principal, opName, input);
     let p;
     try { ({ p } = authorize(principal, opName, { noLimit: true })); } catch (e) { return execute(principal, opName, input); } // re-run for uniform audit + error
@@ -231,6 +242,18 @@ function createDomain({ dbFile = ":memory:", clock = systemClock(), mailer: mail
     }
     const clean = { sessionId: input.sessionId, prompt: input.prompt };
     return execute(principal, opName, clean, trusted);
+  }
+
+  async function executePilot(principal, opName, input) {
+    let p;
+    try { ({ p } = authorize(principal, opName, { noLimit: true })); } catch (e) { return execute(principal, opName, input); } // uniform error + audit
+    const target = input && input.sessionId ? String(input.sessionId).slice(0, 64) : null;
+    try {
+      if (opName === "pilot.run") { const lim = limiter.take("pilot_run_account", p.accountId); if (!lim.ok) throw E.rateLimited(lim.retryAfterMs, "daily second-opinion limit reached"); }
+      const res = opName === "pilot.quote" ? await pilot.quote(p, input) : await pilot.run(p, input);
+      if (opName === "pilot.run") { audit(p, opName, target, "ok", null); try { growth.emit("second_opinion_run", p); } catch { /* measurement only */ } }
+      return res;
+    } catch (e) { if (opName === "pilot.run") audit(p, opName, target, e.code === "rate_limited" ? "rate_limited" : "error", e.code || "error"); throw e; }
   }
 
   // Queued actions are authorized AT RUN TIME against the delegate's current state, not at enqueue time.
