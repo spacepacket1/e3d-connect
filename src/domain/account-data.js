@@ -38,6 +38,7 @@ function createAccountData({ db, clock }) {
       },
       blockedAccounts: all("SELECT blocked_account_id, created_at FROM blocks WHERE account_id = ?", id),
       agentConnections: all("SELECT id, name, scopes, status, created_at, expires_at, revoked_at, last_used_at FROM agent_delegates WHERE owner_account_id = ?", id).map((d) => ({ ...d, scopes: parse(d.scopes) })),
+      pilotConnection: all("SELECT key_hint, created_at, last_used_at FROM pilot_links WHERE account_id = ?", id),
       browserSessions: all("SELECT label, created_at, expires_at, revoked_at FROM sessions WHERE account_id = ?", id),
       passkeys: all("SELECT label, device_type, backed_up, created_at, last_used_at FROM passkeys WHERE account_id = ?", id),
       activityLog: all("SELECT ts, actor, delegate_id, op, target, outcome, detail FROM audit_log WHERE owner_account_id = ? ORDER BY id", id),
@@ -91,6 +92,7 @@ function createAccountData({ db, clock }) {
       run("sessions", "DELETE FROM sessions WHERE account_id = ?", id);
       run("idempotency", "DELETE FROM idempotency_keys WHERE owner_account_id = ?", id);
       run("usage", "DELETE FROM usage_events WHERE owner_account_id = ?", id);
+      run("pilotLink", "DELETE FROM pilot_links WHERE account_id = ?", id);
       run("introFeedback", "DELETE FROM intro_feedback WHERE account_id = ?", id);
       run("growthEvents", "DELETE FROM growth_events WHERE account_id = ?", id);
       run("reportsFiled", "UPDATE reports SET reporter_account_id = 'deleted' WHERE reporter_account_id = ?", id);

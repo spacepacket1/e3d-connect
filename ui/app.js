@@ -222,6 +222,7 @@ async function discoverView({ intros }) {
   const right = h("aside", { class: "rail" }, h("div", { class: "card" }, h("h3", {}, "Search criteria"), s && (c.keywords || c.budgetMaxUsd != null || c.availableBy) ? [(c.keywords || []).map((k) => chip(k)), c.budgetMaxUsd != null ? chip(`budget ≤ ${money(c.budgetMaxUsd)}`, "declared") : null, c.availableBy ? chip(`available by ${c.availableBy}`, "declared") : null, h("p", { class: "muted sm" }, `Kept across follow-ups (v${s.criteriaVersion})`)] : h("p", { class: "muted sm" }, "Your criteria appear here and carry into every follow-up.")),
     h("div", { class: "card" }, h("div", { class: "row" }, h("h3", { class: "grow" }, `Shortlist (${sel.length})`), s ? h("button", { class: "btn quiet sm", onclick: () => { store.sessionId = null; store.session = null; render(); } }, icon("plus"), "New search") : null),
       sel.length ? sel.map((ref) => { const it = known.get(ref); return h("div", { class: "item" }, avatar(it ? it.name : "?", 30, true, it && it.photoUrl), h("button", { class: "btn quiet sm", onclick: () => openProfile(ref, it && it.name) }, it ? it.name : ref), h("button", { class: "x", "aria-label": "Remove", onclick: () => shortlistFn(ref, false) }, icon("x"))); }) : h("p", { class: "muted sm" }, "Star results to keep them with this search.")),
+    sel.length >= 2 && sel.length <= 4 && s ? h("div", { class: "card" }, h("h3", {}, "Second opinion"), h("p", { class: "muted sm" }, "Ask E3D Pilot's panel of AI models to weigh your shortlist. You see exactly what is sent and the most it can cost first."), h("button", { class: "btn quiet sm", onclick: () => secondOpinionDialog(s.id) }, "Get a second opinion")) : null,
     h("div", { class: "card" }, h("h3", {}, "How to read results"), h("p", {}, chip("declared", "declared"), " stated by the member"), h("p", {}, chip("evidence", "evidence"), " a cited reference, self-reported unless a verifier is shown"), h("p", {}, chip("not known yet", "warn"), " missing or unverified"), h("p", { class: "muted sm" }, "E3D-Connect does not verify claims in this version.")));
   return h("div", { class: "three" }, left, h("div", {}, center), right);
 }
@@ -243,6 +244,41 @@ function openProfile(ref, nameHint) {
       : h("div", { class: "card row" }, h("button", { class: "btn", onclick: () => { close(); introDialog({ ref: `profile:${p.id}`, name: p.displayName }); } }, icon("send"), "Request introduction"), h("span", { class: "muted sm" }, "They decide whether to accept."));
     mount(box, profileCard(p, { onClose: close }), h("div", { class: "card" }, h("h3", {}, "About"), h("p", {}, p.summary || "No summary.")), capsEvidence(p), cta, h("p", { class: "muted sm" }, "Declared by the member. Not verified by E3D-Connect. ", p.isOwner ? null : h("button", { class: "linklike", onclick: () => reportDialog(`profile:${p.id}`, p.displayName) }, "Report this profile")));
   }).catch(() => mount(box, h("div", { class: "card" }, h("h3", {}, nameHint || "Profile"), h("p", { class: "muted" }, "This profile is no longer available."), h("button", { class: "btn quiet", onclick: () => close() }, "Close"))));
+}
+function secondOpinionDialog(sessionId) {
+  overlay("modal", (close) => {
+    const box = h("div", { class: "card" }); const err = h("p", { class: "err" });
+    const show = (...kids) => mount(box, ...kids, err);
+    const stepConnect = () => {
+      const key = h("input", { class: "t", type: "password", placeholder: "e3d_pilot_…", autocomplete: "off" });
+      show(h("h3", {}, "Second opinion from E3D Pilot"), h("p", { class: "muted sm" }, "Pilot is a separate service where several AI models answer independently and any disagreement is recorded. You pay Pilot with your own credits; Connect never spends anything for you."),
+        h("p", { class: "muted sm" }, "Create a key in your Pilot account with a spending cap, then paste it here. It is stored encrypted, only used when you click, and you can disconnect it any time."), h("label", { class: "f" }, "Your Pilot key"), key,
+        h("div", { class: "row" }, h("button", { class: "btn", onclick: async () => { try { err.textContent = ""; await op("pilot.connect", { key: key.value }); stepQuote(); } catch (e) { err.textContent = e.message; } } }, "Connect"), h("button", { class: "btn quiet", onclick: () => close() }, "Cancel")));
+    };
+    const stepQuote = async (note = "") => {
+      show(h("h3", {}, "Second opinion"), h("p", { class: "muted" }, "Checking the price (free)…"));
+      try {
+        const q = await op("pilot.quote", { sessionId, note });
+        const noteBox = h("textarea", { class: "t", maxlength: "500", placeholder: "Optional context to include (no personal data)" }); noteBox.value = note;
+        show(h("h3", {}, "Review what will be sent"), h("p", { class: "muted sm" }, "This exact text goes to E3D Pilot and the AI providers it uses. Provider names, contact details and links are not included; the providers are labelled A, B, C."),
+          h("pre", { class: "sm", style: "white-space:pre-wrap;max-height:240px;overflow:auto;background:#f4f6fa;padding:10px;border-radius:8px" }, q.question), h("label", { class: "f" }, "Add your own context"), noteBox,
+          h("div", { class: "row" }, h("button", { class: "btn quiet sm", onclick: () => stepQuote(noteBox.value) }, "Update preview"), h("span", { class: "muted sm" }, `Costs at most ${q.maxCredits} Pilot credits.`)),
+          h("div", { class: "row" }, h("button", { class: "btn", onclick: () => stepRun(q, noteBox.value) }, `Send for up to ${q.maxCredits} credits`), h("button", { class: "btn quiet", onclick: () => close() }, "Cancel"), h("button", { class: "linklike", onclick: async () => { await op("pilot.disconnect"); toast("Pilot disconnected."); close(); } }, "Disconnect Pilot")));
+      } catch (e) { if (e.code === "pilot_not_connected") stepConnect(); else { show(h("h3", {}, "Second opinion"), h("button", { class: "btn quiet", onclick: () => close() }, "Close")); err.textContent = e.message; } }
+    };
+    const stepRun = async (q, note) => {
+      show(h("h3", {}, "Asking Pilot…"), h("p", { class: "muted" }, "This can take up to a minute."));
+      try {
+        const r = await op("pilot.run", { sessionId, quoteId: q.quoteId, note });
+        show(h("h3", {}, "Second opinion"), h("div", { class: "row" }, chip(`consensus: ${r.consensus}`, r.consensus === "full" ? "ok" : r.consensus === "majority" ? "tier" : "warn"), r.recommendedNextStep ? chip(`Pilot suggests: ${r.recommendedNextStep.replace(/_/g, " ")}`, "tier") : null),
+          h("p", { style: "white-space:pre-wrap" }, r.finalAnswer), r.dissentItems.length ? [h("h4", {}, "Where the models disagreed"), h("ul", {}, r.dissentItems.map((d) => h("li", {}, d)))] : null,
+          h("h4", {}, "Who is who"), h("ul", {}, r.legend.map((l) => h("li", {}, `${l.label} = `, h("button", { class: "linklike", onclick: () => { close(); openProfile(l.ref, l.name); } }, l.name)))),
+          h("p", { class: "muted sm" }, r.notice), r.cost && r.cost.credits ? h("p", { class: "muted sm" }, `Charged about ${r.cost.credits} credits.`) : null, h("button", { class: "btn", onclick: () => close() }, "Done"));
+      } catch (e) { show(h("h3", {}, "Second opinion"), h("button", { class: "btn quiet", onclick: () => close() }, "Close")); err.textContent = e.message; }
+    };
+    op("pilot.status").then((st) => (st.connected ? stepQuote() : stepConnect())).catch((e) => { err.textContent = e.message; });
+    return box;
+  });
 }
 function reportDialog(ref, name) {
   overlay("modal", (close) => {
