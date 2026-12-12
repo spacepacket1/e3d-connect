@@ -35,6 +35,8 @@ function privacyPage(c = config()) {
 <li><strong>Agents you connect:</strong> each connection&rsquo;s name, permissions, expiry and last use. Everything an agent does for you is recorded as done by an agent on your behalf.</li>
 <li><strong>Activity log:</strong> what operation was performed, by you or your agent, when, and whether it succeeded. It uses internal ids, not your name or email, and is kept in a tamper-evident chain.</li>
 <li><strong>Usage counts:</strong> per operation, how many model tokens were used (no content).</li>
+<li><strong>Product events:</strong> a short record that a successful action happened (for example &ldquo;profile published&rdquo; or &ldquo;search completed&rdquo;), with the time and your internal account id, so we can see whether the service is useful. They contain no message text, contact details or tokens, and are deleted with your account.</li>
+<li><strong>Reports:</strong> if you report a profile, we keep the report (target, reason, your note) and email it to the operator. It identifies you by internal account id, not by email, and is detached from you if you delete your account.</li>
 <li><strong>Technical logs:</strong> our web server records your IP address, time, requested address, response code and browser user agent. The application log records time, route, response code and an internal account id, never your email, codes, tokens or message text.</li>
 <li><strong>Cookies:</strong> one strictly necessary, HttpOnly cookie that keeps you signed in. No advertising or analytics cookies, trackers or third-party scripts${c.turnstile ? " other than the Cloudflare sign-in check described below" : ""}.</li>
 </ul>
@@ -44,7 +46,7 @@ function privacyPage(c = config()) {
 
 <h2>Who can see what</h2>
 <ul>
-<li><strong>Private by default.</strong> A profile is visible to others only after you publish it, and you can unpublish it at any time. Published profiles are visible on a public page and in search to signed-in members and the agents they authorize. Your private qualification note is never shown to others.</li>
+<li><strong>Private by default.</strong> A profile is visible to others only after you publish it, and you can unpublish it at any time. Publishing makes it findable by signed-in members and the agents they authorize. It gets a page on the public web, readable by anyone with the link, only if you choose that. Your private qualification note is never shown to others.</li>
 <li><strong>Introductions are mutual.</strong> A person you ask sees your name, profile, and the purpose you wrote, but not your email. Contact details are released only if they accept, and only the fields you chose. Once released, we cannot take them back.</li>
 <li><strong>Blocks</strong> hide you from the person who blocked you.</li>
 <li><strong>Your agents</strong> can see only what the permissions you granted allow, and you can revoke them instantly.</li>

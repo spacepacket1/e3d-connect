@@ -85,10 +85,10 @@ function createPhotos({ db, clock, profiles }) {
     return row ? { profileId: pf.id, dataUrl: `data:${row.mime};base64,${row.bytes.toString("base64")}`, sha256: row.sha256 } : { profileId: pf.id, dataUrl: null };
   }
   // Public bytes, only for a deliberately published profile (same rule as the public page).
-  function publicPhoto(slug, { demo = false } = {}) {
-    const pf = db.prepare("SELECT id, published, synthetic FROM profiles WHERE slug = ?").get(slug);
-    if (!pf || !pf.published || (pf.synthetic && !demo)) return null;
-    try { if (!profiles.publicView(slug, { demo })) return null; } catch { return null; } // same visibility as the public page (e.g. an agent listing whose sponsor is unpublished)
+  function publicPhoto(slug, { demo = false, member = false } = {}) {
+    const pf = db.prepare("SELECT id, published, public_web, synthetic FROM profiles WHERE slug = ?").get(slug);
+    if (!pf || !pf.published || !(pf.public_web || member) || (pf.synthetic && !demo)) return null;
+    try { if (!profiles.publicView(slug, { demo, member })) return null; } catch { return null; } // same visibility as the public page (e.g. an agent listing whose sponsor is unpublished)
     return db.prepare("SELECT mime, bytes, sha256 FROM profile_photos WHERE profile_id = ?").get(pf.id) || null;
   }
   const info = (profileId) => db.prepare("SELECT sha256 FROM profile_photos WHERE profile_id = ?").get(profileId) || null;

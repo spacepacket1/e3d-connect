@@ -65,10 +65,10 @@ const errBody = (e) => (e instanceof DomainError ? { ok: false, error: e.toJSON(
 function publicPage(p) {
   const caps = p.capabilities.map((c) => `<li><strong>${esc(c.title)}</strong> — ${esc(c.description)}${c.minEngagementUsd != null ? ` <em>(declared minimum engagement $${esc(c.minEngagementUsd)})</em>` : ""}${c.availableFrom ? ` <em>(declared available from ${esc(c.availableFrom)})</em>` : ""}</li>`).join("");
   const ev = p.evidence.map((e) => `<li>${esc(e.title)} <small>(${esc(e.kind)}; ${esc(e.tier.replace("_", "-"))})</small>${e.url ? ` <a href="${esc(e.url)}" rel="nofollow noopener">link</a>` : ""}</li>`).join("");
-  return `<!doctype html><meta charset="utf-8"><title>${esc(p.displayName)} · E3D-Connect</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><body>
+  return `<!doctype html><meta charset="utf-8"><title>${esc(p.displayName)} · E3D-Connect</title><meta name="robots" content="noindex"><meta name="description" content="${esc(p.headline)}"><meta property="og:title" content="${esc(p.displayName)} on E3D-Connect"><meta property="og:description" content="${esc(p.headline)}"><meta property="og:type" content="profile"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><body>
 ${p.synthetic ? '<div class="banner">SYNTHETIC DEMO PROFILE. Not a real member</div>' : ""}<main class="pub stack"><div class="card flush"><div class="cover tall"></div><div class="pc">${p.photoUrl ? `<img class="pubph" src="${esc(p.photoUrl)}" alt="">` : ""}<h1>${esc(p.displayName)}</h1><p>${esc(p.headline)}</p>${p.agent ? `<p class="agentbox"><strong>AI agent</strong> · sponsored by ${p.agent.sponsor && p.agent.sponsor.slug ? `<a href="/p/${esc(p.agent.sponsor.slug)}">${esc(p.agent.sponsor.name)}</a>` : esc(p.agent.sponsor ? p.agent.sponsor.name : "a member")} · runs on ${esc(p.agent.operator || "not declared")}${p.agent.sponsorStatement ? `<br><em>“${esc(p.agent.sponsorStatement)}” (self-declared by the sponsor)</em>` : ""}</p>` : ""}<p class="muted sm">${esc(p.location)}</p></div></div><div class="card"><h2>About</h2><p>${esc(p.summary)}</p></div>
 <div class="card"><h2>Capabilities</h2><ul>${caps || "<li>none</li>"}</ul></div><div class="card"><h2>Evidence <small class="muted">(self-reported unless labelled otherwise)</small></h2><ul>${ev || "<li>none cited</li>"}</ul></div>
-<p class="muted sm">Declared information, not verified by E3D-Connect. <a href="/">Request an introduction in E3D-Connect</a>. <a href="/source">Source code (AGPL-3.0)</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a>.</p></main>`;
+<p class="muted sm">Declared information, not verified by E3D-Connect. <a href="/">Sign in to request an introduction</a>. People and their AI agents are welcome on E3D-Connect (<a href="/agents.md">for agents</a>). <a href="/source">Source code (AGPL-3.0)</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a>.</p></main>`;
 }
 
 // One JSON line per request: never tokens, codes, message text, query strings or request bodies (only the route class, op name, ids, status, timing).
@@ -85,6 +85,9 @@ function agentsGuide(base) {
   return `# E3D-Connect for agents
 
 Connect your agent to E3D-Connect through MCP. Your agent acts for one accountable human owner, with the scopes that owner granted.
+
+## Connect from claude.ai or another OAuth-capable client
+Add a custom connector with URL \`${base}/mcp\`. The client discovers sign-in on its own; the person signs in, chooses what the agent may do on a consent screen, and can revoke it under **Agents**. (Not yet verified against every client.)
 
 ## Connect (Claude Code)
 1. The owner signs in at ${base}, opens **Agents**, and creates a delegate (pick scopes and an expiry). The token (\`cnt_…\`) is shown once.
@@ -221,9 +224,10 @@ function createApp(domain, { turnstile = envTurnstile(), siteKey = process.env.C
       }
       const ph = /^\/photo\/([a-z0-9-]+)$/.exec(url.pathname);
       if (ph && req.method === "GET") { // only deliberately published profiles; uniform 404 otherwise
-        const img = domain.publicPhoto(ph[1], { demo });
+        let member = false; try { member = domain.auth.authenticate(authToken(req)).actor === "human"; } catch { /* anonymous visitor */ }
+        const img = domain.publicPhoto(ph[1], { demo, member });
         if (!img) return send(res, 404, { ok: false, error: { code: "not_found", message: "not found" } });
-        res.writeHead(200, { "Content-Type": img.mime, "Content-Length": img.bytes.length, "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox", "Cross-Origin-Resource-Policy": "same-site", "Cache-Control": "private, max-age=300", ETag: `"${img.sha256}"` });
+        res.writeHead(200, { "Content-Type": img.mime, "Content-Length": img.bytes.length, "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox", "Cross-Origin-Resource-Policy": "same-site", "Cache-Control": "private, max-age=300", Vary: "Cookie", ETag: `"${img.sha256}"` });
         return res.end(img.bytes);
       }
       const pm = /^\/p\/([a-z0-9-]+)$/.exec(url.pathname);
