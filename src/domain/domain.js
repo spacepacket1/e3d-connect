@@ -138,6 +138,7 @@ function createDomain({ dbFile = ":memory:", clock = systemClock(), mailer: mail
     "intro.request": { scope: "intro.request", mutates: true, idempotent: true, run: (p, i) => intros.request(p, i) },
     "intro.list": { scope: "profile.read", run: (p) => intros.list(p) },
     "intro.respond": { scope: "intro.respond", mutates: true, idempotent: true, run: (p, i) => intros.respond(p, i) },
+    "intro.feedback": { humanOnly: true, mutates: true, run: (p, i) => intros.feedback(p, i) },
     "intro.withdraw": { scope: "intro.request", mutates: true, run: (p, i) => intros.withdraw(p, i) },
     "report.create": { humanOnly: true, mutates: true, run: (p, i) => createReport(p, i) },
     "account.export": { humanOnly: true, run: (p) => accountData.exportAccount(p) },
