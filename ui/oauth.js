@@ -3,14 +3,14 @@
 const q = Object.fromEntries(new URLSearchParams(location.search));
 const box = document.getElementById("box");
 const el = (tag, props = {}, ...kids) => { const n = document.createElement(tag); for (const [k, v] of Object.entries(props)) k === "class" ? (n.className = v) : k.startsWith("on") ? n.addEventListener(k.slice(2), v) : n.setAttribute(k, v); for (const c of kids.flat()) if (c != null) n.append(c.nodeType ? c : document.createTextNode(String(c))); return n; };
-const show = (...kids) => { box.replaceChildren(...kids); };
+const show = (...kids) => { box.replaceChildren(...kids.flat(Infinity)); };
 (async () => {
   const s = await fetch("/api/session").then((x) => x.json()).catch(() => ({}));
   if (!s.signedIn) { sessionStorage.setItem("cn_return", location.pathname + location.search); location.replace("/"); return; }
   const r = await fetch("/api/oauth/client?client_id=" + encodeURIComponent(q.client_id || "")).then((x) => x.json());
   if (!r.ok) return show(el("h2", {}, "Cannot connect"), el("p", {}, "Unknown app."));
   const want = new Set(String(q.scope || "").split(/[\s,]+/).filter(Boolean));
-  const defaults = want.size ? want : new Set(["profile.read", "need.read", "search.run"]);
+  const defaults = want.size ? new Set([...want].filter((s) => s !== "private.read")) : new Set(["profile.read", "need.read", "search.run"]); // private details are never pre-checked
   const boxes = Object.entries(r.scopes).map(([name, desc]) => { const cb = el("input", { type: "checkbox", id: "s_" + name }); cb.checked = defaults.has(name); return { name, cb, row: el("label", { class: "item", for: "s_" + name }, cb, " ", el("strong", {}, name), " ", el("span", { class: "muted sm" }, desc)) }; });
   const msg = el("p", { class: "err" });
   const finish = async (deny) => {
