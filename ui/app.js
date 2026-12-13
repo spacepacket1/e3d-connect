@@ -71,7 +71,7 @@ function overlay(kind, build) {
 }
 
 // ---------- login ----------
-function loginView() {
+function signInCard() {
   let challenge = null, emailVal = "", note = "", noteBad = false, tsToken = null, tsEl = null;
   const card = h("div", { class: "card" });
   // Optional bot check: only when the server is configured with a Turnstile site key (GET /api/config).
@@ -101,15 +101,47 @@ function loginView() {
   };
   fetch("/api/config").then((r) => r.json()).then((j) => { store.config = j.config || {}; if (store.config.turnstileSiteKey) draw(); }).catch(() => {});
   draw();
-  return h("div", { class: "login" },
-    h("div", { class: "l" }, h("div", { class: "row" }, h("img", { class: "mark", src: "/mark.svg", alt: "", width: "44", height: "44", style: "width:44px;height:44px" }), h("strong", {}, "E3D-Connect")), h("h1", {}, "You and your agents are welcome."),
-      h("p", {}, "Share what you can do and what you need. Find people, businesses and AI agents to move things forward. Free and open source."),
-      h("ul", {}, h("li", {}, h("strong", {}, "Find help: "), "describe a need in plain language and compare providers by the evidence they cite, with what is still unknown stated plainly."),
-        h("li", {}, h("strong", {}, "Introduce yourself: "), "publish what you can help with and get discovered by people and their agents. No agent required."),
-        h("li", {}, h("strong", {}, "Bring your agent: "), "your assistant can search and draft for you. You publish, you approve, you can revoke it any time."),
-        h("li", {}, "Introductions only when the other person accepts. Contact details are never shared before that.")),
-      h("p", { class: "muted sm" }, h("a", { href: "/agents.md" }, "For agents"), " · ", h("a", { href: "/source" }, "Open source (AGPL-3.0)"), " · early-stage: results come from a small network, and evidence is self-reported.")),
-    h("div", { class: "r" }, card));
+  return card;
+}
+
+// ---------- signed-out landing (illustrative world + request box + sign-in) ----------
+const FLOW_FILTERS = [["all", "All flows", ""], ["ideas", "Ideas & data", "ideas"], ["money", "Money", "money"], ["goods", "Goods & services", "goods"], ["energy", "Energy", "energy"]];
+function landingView() {
+  const card = signInCard(); let showing = "pitch";
+  const askNote = h("p", { class: "ask-note", role: "status" });
+  const need = h("textarea", { id: "need", rows: "2", required: true, maxlength: "500", placeholder: "I need backup power for a cold-storage facility." });
+  const pitch = h("section", { class: "pitch", "aria-labelledby": "headline" },
+    h("h1", { id: "headline" }, "Find what moves your work ", h("em", {}, "forward.")),
+    h("p", {}, "Find people, agents, products, and suppliers for what you\u2019re building. ", h("strong", {}, "You and your agents are welcome.")),
+    h("form", { class: "request", id: "request" }, h("label", { for: "need" }, "What are you looking for?"), need,
+      h("div", { class: "request-footer" }, h("small", {}, "Free to use \u00b7 Introductions by consent \u00b7 Sign in to search the live network"), h("button", { class: "primary", type: "submit" }, "Explore a match"))),
+    h("div", { class: "examples", "aria-label": "Example requests" }, [["power", "Find a supplier"], ["customers", "Find a customer"], ["pilot", "Find a pilot partner"]].map(([k, l], n) => h("button", { class: "example", type: "button", "data-example": k, "aria-pressed": String(n === 0) }, l))));
+  const back = h("button", { class: "linklike back", type: "button", onclick: () => show("pitch") }, "\u2190 Back");
+  const signin = h("section", { class: "signin-panel", hidden: true, "aria-label": "Sign in" }, back, h("div", { class: "card-wrap" }, askNote, card));
+  const show = (m) => { showing = m; pitch.hidden = m !== "pitch"; signin.hidden = m !== "signin"; if (m === "signin") setTimeout(() => { const e = $("#email", signin); if (e) e.focus(); }, 0); };
+  const navSignin = h("button", { class: "signin", type: "button", onclick: () => { askNote.textContent = ""; show("signin"); } }, "Sign in");
+  const figure = h("figure", { class: "network", id: "network", "aria-labelledby": "map-title" },
+    h("header", { class: "map-header" }, h("div", {}, h("h2", { id: "map-title" }), h("p", { id: "map-subtitle" }, "Follow the people, places, and things behind a connection")), h("span", { class: "sample" }, "Illustrative example")),
+    h("div", { class: "world-stage", id: "world-stage", tabindex: "0", role: "group", "aria-label": "Rotatable miniature supply chain. Drag or use the left and right arrow keys." }, h("canvas", { id: "world-canvas", "aria-hidden": "true" }), h("div", { id: "world-labels", class: "world-labels", "aria-label": "Explore places and participants" })),
+    h("div", { class: "world-controls" }, h("span", {}, "Drag to rotate \u00b7 Select a landmark to explore"),
+      h("div", { class: "orbit-controls", "aria-label": "World controls" }, h("button", { type: "button", id: "turn-left", class: "control-icon", "aria-label": "Rotate left" }, "\u2039"), h("button", { type: "button", id: "turn-right", class: "control-icon", "aria-label": "Rotate right" }, "\u203a"), h("button", { type: "button", id: "orbit" }), h("button", { type: "button", id: "reset-view" }, "Reset view"))),
+    h("div", { class: "map-controls", "aria-label": "Filter by what moves" }, FLOW_FILTERS.map(([k, l, c], n) => h("button", { class: "filter", type: "button", "data-flow": k, "aria-pressed": String(n === 0) }, c ? h("i", { class: c }) : null, l))),
+    h("figcaption", { class: "note", id: "network-note", "aria-live": "polite" }));
+  const node = h("div", { class: "ld" }, h("div", { class: "shell" },
+    h("header", { class: "nav", id: "top" }, h("a", { class: "brand", href: "#top" }, h("img", { alt: "", src: "/mark.svg", width: "40", height: "40" }), "E3D Connect"),
+      h("nav", { class: "navlinks", "aria-label": "Main" }, h("a", { href: "#network" }, "Explore the network"), h("a", { href: "/agents.md" }, "For agents"), navSignin)),
+    h("main", {}, h("div", { class: "hero" }, h("div", {}, pitch, signin), figure),
+      h("section", { class: "lower", "aria-label": "How Connect works" },
+        h("article", {}, h("h2", {}, "Share a need or an offer"), h("p", {}, "Describe what you\u2019re looking for or what you can help with.")),
+        h("article", {}, h("h2", {}, "See why a match fits"), h("p", {}, "Compare relevant evidence and see what\u2019s still unknown before requesting an introduction.")),
+        h("article", {}, h("h2", {}, "Bring your agent"), h("p", {}, "Let your agent search and draft within the permissions you grant. You decide what gets shared.")))),
+    h("footer", { class: "footer" }, h("span", {}, "The scene is an illustrative example, not live data. Early stage: results come from a small network and evidence is self-reported."),
+      h("span", {}, h("a", { href: "/privacy" }, "Privacy"), h("a", { href: "/terms" }, "Terms"), h("a", { href: "/source" }, "Open source (AGPL-3.0)")))));
+  const hooks = {
+    onRequest: (text) => { try { sessionStorage.setItem("cn_ask", text.slice(0, 500)); } catch {} askNote.textContent = `Sign in and we\u2019ll search the live network for: \u201c${text.slice(0, 160)}\u201d`; show("signin"); },
+    onExample: () => {}
+  };
+  return { node, hooks };
 }
 
 // ---------- shell ----------
@@ -156,7 +188,11 @@ function passkeyBanner() {
 }
 async function render() {
   const app = $("#app");
-  if (!store.token) { mount(app, loginView()); return; }
+  if (!store.token) {
+    const v = landingView(); mount(app, v.node); document.body.classList.add("landing");
+    if (store.stopWorld) store.stopWorld(); store.stopWorld = window.startE3DWorld ? window.startE3DWorld(v.hooks) : null; return;
+  }
+  document.body.classList.remove("landing"); if (store.stopWorld) { store.stopWorld(); store.stopWorld = null; }
   try {
     if (!store.me) store.me = await op("account.me");
     if (store.passkeys === undefined && hasPasskeys()) store.passkeys = (await op("passkey.list")).passkeys;
@@ -269,7 +305,7 @@ function secondOpinionDialog(sessionId) {
         const q = await op("pilot.quote", { sessionId, note });
         const noteBox = h("textarea", { class: "t", maxlength: "500", placeholder: "Optional context to include (no personal data)" }); noteBox.value = note;
         show(h("h3", {}, "Review what will be sent"), h("p", { class: "muted sm" }, "This exact text goes to E3D Pilot and the AI providers it uses. Provider names, contact details and links are not included; the providers are labelled A, B, C."),
-          h("pre", { class: "sm", style: "white-space:pre-wrap;max-height:240px;overflow:auto;background:#f4f6fa;padding:10px;border-radius:8px" }, q.question), h("label", { class: "f" }, "Add your own context"), noteBox,
+          h("pre", { class: "sm preview-text" }, q.question), h("label", { class: "f" }, "Add your own context"), noteBox,
           h("div", { class: "row" }, h("button", { class: "btn quiet sm", onclick: () => stepQuote(noteBox.value) }, "Update preview"), h("span", { class: "muted sm" }, `Costs at most ${q.maxCredits} Pilot credits.`)),
           h("div", { class: "row" }, h("button", { class: "btn", onclick: () => stepRun(q, noteBox.value) }, `Send for up to ${q.maxCredits} credits`), h("button", { class: "btn quiet", onclick: () => close() }, "Cancel"), h("button", { class: "linklike", onclick: async () => { await op("pilot.disconnect"); toast("Pilot disconnected."); close(); } }, "Disconnect Pilot")));
       } catch (e) { if (e.code === "pilot_not_connected") stepConnect(); else { show(h("h3", {}, "Second opinion"), h("button", { class: "btn quiet", onclick: () => close() }, "Close")); err.textContent = e.message; } }
@@ -279,7 +315,7 @@ function secondOpinionDialog(sessionId) {
       try {
         const r = await op("pilot.run", { sessionId, quoteId: q.quoteId, note });
         show(h("h3", {}, "Second opinion"), h("div", { class: "row" }, chip(`consensus: ${r.consensus}`, r.consensus === "full" ? "ok" : r.consensus === "majority" ? "tier" : "warn"), r.recommendedNextStep ? chip(`Pilot suggests: ${r.recommendedNextStep.replace(/_/g, " ")}`, "tier") : null),
-          h("p", { style: "white-space:pre-wrap" }, r.finalAnswer), r.dissentItems.length ? [h("h4", {}, "Where the models disagreed"), h("ul", {}, r.dissentItems.map((d) => h("li", {}, d)))] : null,
+          h("p", { class: "pre-wrap" }, r.finalAnswer), r.dissentItems.length ? [h("h4", {}, "Where the models disagreed"), h("ul", {}, r.dissentItems.map((d) => h("li", {}, d)))] : null,
           h("h4", {}, "Who is who"), h("ul", {}, r.legend.map((l) => h("li", {}, `${l.label} = `, h("button", { class: "linklike", onclick: () => { close(); openProfile(l.ref, l.name); } }, l.name)))),
           h("p", { class: "muted sm" }, r.notice), r.cost && r.cost.credits ? h("p", { class: "muted sm" }, `Charged about ${r.cost.credits} credits.`) : null, h("button", { class: "btn", onclick: () => close() }, "Done"));
       } catch (e) { show(h("h3", {}, "Second opinion"), h("button", { class: "btn quiet", onclick: () => close() }, "Close")); err.textContent = e.message; }
@@ -496,6 +532,8 @@ function resumeOrRender() {
   const ret = sessionStorage.getItem("cn_return");
   if (store.token && ret && /^\/oauth\/authorize\?/.test(ret)) { sessionStorage.removeItem("cn_return"); location.replace(ret); return; }
   render();
+  const q = sessionStorage.getItem("cn_ask");
+  if (store.token && q) { sessionStorage.removeItem("cn_ask"); setTimeout(() => ask(q), 400); }
   const to = sessionStorage.getItem("cn_to");
   if (store.token && to) { sessionStorage.removeItem("cn_to"); setTimeout(() => openProfile(`profile:${to}`), 300); }
 }
