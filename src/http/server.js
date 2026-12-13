@@ -10,7 +10,7 @@ const { handleMcp, INSTRUCTIONS } = require("../mcp/server");
 const { TOOLS } = require("../mcp/tools");
 
 const UI_DIR = path.resolve(__dirname, "../../ui");
-const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8" };
+const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".woff2": "font/woff2", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".txt": "text/plain; charset=utf-8" };
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const MAX_BODY = 64 * 1024, PHOTO_BODY = 300 * 1024; // photo ops carry <=200 KB of base64 image
 

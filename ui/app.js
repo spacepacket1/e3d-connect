@@ -15,14 +15,22 @@ function h(tag, attrs, ...kids) {
   return el;
 }
 const mount = (el, ...kids) => el.replaceChildren(...kids.flat(Infinity).filter((k) => k != null && k !== false));
+// Original line icons (24x24 grid, stroke styled in CSS). Drawn for this project; no third-party icon set.
 const ICONS = {
-  search: '<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>', compass: '<circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>',
-  users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
-  brief: '<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>', bot: '<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/>',
-  clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>', lock: '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>', check: '<polyline points="20 6 9 17 4 12"/>',
-  send: '<line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>', moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>', plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
-  x: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>', star: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>', logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>',
-  link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>'
+  search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.4 15.4L20 20"/>',
+  compass: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.6 2.4 3.9 5.4 3.9 9s-1.3 6.6-3.9 9c-2.6-2.4-3.9-5.4-3.9-9S9.4 5.4 12 3z"/>',
+  users: '<circle cx="9" cy="8" r="3.2"/><path d="M3.5 19.5c.4-3.2 2.7-5.2 5.5-5.2s5.1 2 5.5 5.2"/><circle cx="17" cy="9" r="2.4"/><path d="M15.8 14.4c2.8-.3 4.8 1.4 5.2 4.6"/>',
+  brief: '<rect x="3" y="8" width="18" height="12" rx="2.5"/><path d="M9 8V6.5A1.5 1.5 0 0 1 10.5 5h3A1.5 1.5 0 0 1 15 6.5V8"/><path d="M3 13.2h18"/>',
+  bot: '<rect x="5" y="8" width="14" height="11" rx="3.5"/><path d="M12 8V5.2"/><circle cx="12" cy="4" r="1.2"/><circle cx="9.3" cy="13.4" r="0.9"/><circle cx="14.7" cy="13.4" r="0.9"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5.2l3.2 1.9"/>',
+  lock: '<rect x="5" y="11" width="14" height="9.5" rx="2.5"/><path d="M8.5 11V8.5a3.5 3.5 0 0 1 7 0V11"/><circle cx="12" cy="15.6" r="1"/>',
+  check: '<path d="M5 12.6l4.5 4.4L19 7.4"/>',
+  send: '<path d="M4 11.6L20 4l-6.2 16-3.1-6.6L4 11.6z"/><path d="M10.7 13.4L20 4"/>',
+  moon: '<path d="M19.6 14.6A8 8 0 0 1 9.4 4.4a8 8 0 1 0 10.2 10.2z"/>',
+  plus: '<path d="M12 5.5v13M5.5 12h13"/>',
+  x: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
+  star: '<path d="M12.00 3.00L14.59 9.04L21.13 9.63L16.18 13.96L17.64 20.37L12.00 17.00L6.36 20.37L7.82 13.96L2.87 9.63L9.41 9.04Z"/>',
+  logout: '<path d="M10 4.5H7A2.5 2.5 0 0 0 4.5 7v10A2.5 2.5 0 0 0 7 19.5h3"/><path d="M14.2 8.4l3.6 3.6-3.6 3.6M17.8 12H9.5"/>'
 };
 function icon(n) { const s = document.createElement("span"); s.className = "ico"; s.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ""}</svg>`; return s; }
 function avatar(name, size = 40, sq = false, photo = null) {
@@ -94,7 +102,7 @@ function loginView() {
   fetch("/api/config").then((r) => r.json()).then((j) => { store.config = j.config || {}; if (store.config.turnstileSiteKey) draw(); }).catch(() => {});
   draw();
   return h("div", { class: "login" },
-    h("div", { class: "l" }, h("div", { class: "row" }, h("span", { class: "mark" }, icon("link")), h("strong", {}, "E3D-Connect")), h("h1", {}, "You and your agents are welcome."),
+    h("div", { class: "l" }, h("div", { class: "row" }, h("img", { class: "mark", src: "/mark.svg", alt: "", width: "44", height: "44", style: "width:44px;height:44px" }), h("strong", {}, "E3D-Connect")), h("h1", {}, "You and your agents are welcome."),
       h("p", {}, "Share what you can do and what you need. Find people, businesses and AI agents to move things forward. Free and open source."),
       h("ul", {}, h("li", {}, h("strong", {}, "Find help: "), "describe a need in plain language and compare providers by the evidence they cite, with what is still unknown stated plainly."),
         h("li", {}, h("strong", {}, "Introduce yourself: "), "publish what you can help with and get discovered by people and their agents. No agent required."),
@@ -114,7 +122,7 @@ function topbar() {
     h("button", { onclick: () => { const dark = document.documentElement.getAttribute("data-theme") === "dark" || (!theme.get() && matchMedia("(prefers-color-scheme: dark)").matches); theme.set(dark ? "light" : "dark"); store.menu = false; render(); } }, icon("moon"), "Toggle light / dark"),
     h("button", { onclick: () => { fetch("/api/auth/logout", { method: "POST", headers: { "X-Requested-With": "connect-ui" } }); logout(); } }, icon("logout"), "Sign out")) : null;
   return h("header", { class: "topbar" }, h("div", { class: "tb" },
-    h("button", { class: "brand", onclick: () => { store.view = "discover"; render(); } }, h("span", { class: "mark" }, icon("link")), "E3D-Connect"),
+    h("button", { class: "brand", onclick: () => { store.view = "discover"; render(); } }, h("img", { class: "mark", src: "/logo.svg", alt: "", width: "30", height: "30" }), "E3D-Connect"),
     h("div", { class: "tb-search" }, icon("search"), q),
     h("nav", { class: "nav", "aria-label": "Main" }, NAV.map(([k, l, ic]) => h("button", { class: store.view === k ? "on" : "", onclick: () => { store.view = k; store.menu = false; render(); } }, icon(ic), h("span", { class: "lbl" }, l), k === "intros" && store.pending ? h("span", { class: "badge" }, store.pending) : null))),
     h("div", { class: "me" }, h("button", { "aria-label": "Account menu", onclick: () => { store.menu = !store.menu; render(); } }, avatar(name, 34, false, photoOf(store.mine && store.mine[0]))), menu)));
@@ -207,7 +215,7 @@ async function discoverView({ intros }) {
   } else {
     for (const t of s.turns) {
       center.push(h("div", { class: "msg u" }, h("div", { class: "bubble" }, t.prompt)));
-      center.push(h("div", { class: "msg" }, h("span", { class: "mark" }, icon("link")), h("div", { class: "reply" }, h("div", { class: "txt" }, t.response.text), blocks(t.response.blocks || [], sel, shortlistFn))));
+      center.push(h("div", { class: "msg" }, h("img", { class: "mark", src: "/logo.svg", alt: "", width: "30", height: "30" }), h("div", { class: "reply" }, h("div", { class: "txt" }, t.response.text), blocks(t.response.blocks || [], sel, shortlistFn))));
     }
     if (store.busy) { center.push(h("div", { class: "msg u" }, h("div", { class: "bubble" }, store.pendingPrompt || ""))); center.push(h("div", { class: "typing" }, h("i"), h("i"), h("i"), "Thinking…")); }
     center.push(h("div", { class: "dock" }, h("div", { class: "card" }, h("div", { class: "quick" }, QUICK.map((q) => h("button", { onclick: () => ask(q) }, q))), composer)));
