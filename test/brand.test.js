@@ -24,3 +24,9 @@ test("brand assets are served with the right types, and the UI carries no third-
   const world = fs.readFileSync(path.join(__dirname, "../ui/world.js"), "utf8");
   assert.ok(!/fetch\(|XMLHttpRequest|WebSocket|eval\(|innerHTML/.test(world), "the landing scene makes no network calls and writes no HTML");
 });
+
+test("OAuth consent page: permission checkboxes are rendered (not stringified) and private.read is never pre-checked", () => {
+  const src = fs.readFileSync(path.join(__dirname, "../ui/oauth.js"), "utf8");
+  assert.match(src, /replaceChildren\(\.\.\.kids\.flat\(Infinity\)\)/, "nested arrays of nodes must be flattened");
+  assert.match(src, /filter\(\(s\) => s !== "private\.read"\)/);
+});
