@@ -132,3 +132,4 @@ pre.code{background:var(--surface-2);border:1px solid var(--border);border-radiu
 .legal h1{margin:0 0 4px}.legal h2{margin:26px 0 6px;font-size:1.1rem}.legal ul{padding-left:20px}.legal li{margin:6px 0}
 .linklike{background:none;border:0;padding:0;color:var(--accent,#0a66c2);text-decoration:underline;cursor:pointer;font:inherit}
 .login .l a{color:#cfe0ff}
+.preview-text{white-space:pre-wrap;max-height:240px;overflow:auto;background:var(--surface-2);padding:10px;border-radius:8px}.pre-wrap{white-space:pre-wrap}

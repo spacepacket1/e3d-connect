@@ -12,7 +12,7 @@ test("brand assets are served with the right types, and the UI carries no third-
   const app = createApp(d, { dev: false, demo: false, log: null, turnstile: null, snsVerify: async () => false });
   await new Promise((r) => app.listen(0, "127.0.0.1", r)); const base = `http://127.0.0.1:${app.address().port}`;
   try {
-    for (const [p, type] of [["/logo.svg", "image/svg+xml"], ["/mark.svg", "image/svg+xml"], ["/favicon.svg", "image/svg+xml"], ["/favicon-32.png", "image/png"], ["/apple-touch-icon.png", "image/png"]]) {
+    for (const [p, type] of [["/logo.svg", "image/svg+xml"], ["/mark.svg", "image/svg+xml"], ["/favicon.svg", "image/svg+xml"], ["/favicon-32.png", "image/png"], ["/apple-touch-icon.png", "image/png"], ["/world.js", "text/javascript; charset=utf-8"], ["/landing.css", "text/css; charset=utf-8"]]) {
       const r = await fetch(base + p); assert.equal(r.status, 200, p); assert.equal(r.headers.get("content-type"), type, p);
     }
     assert.match(await (await fetch(base + "/")).text(), /rel="icon" href="\/favicon\.svg"/);
@@ -20,4 +20,7 @@ test("brand assets are served with the right types, and the UI carries no third-
   const src = fs.readFileSync(path.join(__dirname, "../ui/app.js"), "utf8");
   assert.ok(!/feather/i.test(src) && !/lucide/i.test(src), "no icon-set references");
   assert.ok(!/icon\("link"\)/.test(src), "the old glyph is not used as the logo");
+  assert.ok(!/style: "/.test(src), "no inline style attributes (page CSP)");
+  const world = fs.readFileSync(path.join(__dirname, "../ui/world.js"), "utf8");
+  assert.ok(!/fetch\(|XMLHttpRequest|WebSocket|eval\(|innerHTML/.test(world), "the landing scene makes no network calls and writes no HTML");
 });
