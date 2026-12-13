@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { createDomain } = require("../src/domain/domain");
+const { createApp } = require("../src/http/server");
+
+test("brand assets are served with the right types, and the UI carries no third-party icon set", async () => {
+  const d = createDomain({ dbFile: ":memory:", secret: "x".repeat(40) });
+  const app = createApp(d, { dev: false, demo: false, log: null, turnstile: null, snsVerify: async () => false });
+  await new Promise((r) => app.listen(0, "127.0.0.1", r)); const base = `http://127.0.0.1:${app.address().port}`;
+  try {
+    for (const [p, type] of [["/logo.svg", "image/svg+xml"], ["/mark.svg", "image/svg+xml"], ["/favicon.svg", "image/svg+xml"], ["/favicon-32.png", "image/png"], ["/apple-touch-icon.png", "image/png"]]) {
+      const r = await fetch(base + p); assert.equal(r.status, 200, p); assert.equal(r.headers.get("content-type"), type, p);
+    }
+    assert.match(await (await fetch(base + "/")).text(), /rel="icon" href="\/favicon\.svg"/);
+  } finally { await new Promise((r) => app.close(r)); }
+  const src = fs.readFileSync(path.join(__dirname, "../ui/app.js"), "utf8");
+  assert.ok(!/feather/i.test(src) && !/lucide/i.test(src), "no icon-set references");
+  assert.ok(!/icon\("link"\)/.test(src), "the old glyph is not used as the logo");
+});
