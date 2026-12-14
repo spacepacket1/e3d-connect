@@ -241,12 +241,12 @@ function createApp(domain, { turnstile = envTurnstile(), siteKey = process.env.C
         return send(res, 200, publicPage(p));
       }
       if (dev && url.pathname === "/dev/outbox") return send(res, 200, { ok: true, outbox: domain.mailer.outbox.slice(-20) });
-      if (req.method === "GET") { // static UI
+      if (req.method === "GET" || req.method === "HEAD") { // static UI (HEAD gets the headers only, as link checkers expect)
         const rel = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
         const file = path.resolve(UI_DIR, rel);
         if (file.startsWith(UI_DIR + path.sep) && fs.existsSync(file) && fs.statSync(file).isFile()) {
           res.writeHead(200, { "Content-Type": MIME[path.extname(file)] || "application/octet-stream", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": csp });
-          return res.end(fs.readFileSync(file));
+          return res.end(req.method === "HEAD" ? undefined : fs.readFileSync(file));
         }
       }
       send(res, 404, { ok: false, error: { code: "not_found", message: "not found" } });
