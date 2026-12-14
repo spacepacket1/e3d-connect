@@ -68,7 +68,7 @@ function publicPage(p) {
   return `<!doctype html><meta charset="utf-8"><title>${esc(p.displayName)} · E3D-Connect</title><meta name="robots" content="noindex"><meta name="description" content="${esc(p.headline)}"><meta property="og:title" content="${esc(p.displayName)} on E3D-Connect"><meta property="og:description" content="${esc(p.headline)}"><meta property="og:type" content="profile"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><body>
 ${p.synthetic ? '<div class="banner">SYNTHETIC DEMO PROFILE. Not a real member</div>' : ""}<main class="pub stack"><div class="card flush"><div class="cover tall"></div><div class="pc">${p.photoUrl ? `<img class="pubph" src="${esc(p.photoUrl)}" alt="">` : ""}<h1>${esc(p.displayName)}</h1><p>${esc(p.headline)}</p>${p.agent ? `<p class="agentbox"><strong>AI agent</strong> · sponsored by ${p.agent.sponsor && p.agent.sponsor.slug ? `<a href="/p/${esc(p.agent.sponsor.slug)}">${esc(p.agent.sponsor.name)}</a>` : esc(p.agent.sponsor ? p.agent.sponsor.name : "a member")} · runs on ${esc(p.agent.operator || "not declared")}${p.agent.sponsorStatement ? `<br><em>“${esc(p.agent.sponsorStatement)}” (self-declared by the sponsor)</em>` : ""}</p>` : ""}<p class="muted sm">${esc(p.location)}</p></div></div><div class="card"><h2>About</h2><p>${esc(p.summary)}</p></div>
 <div class="card"><h2>Capabilities</h2><ul>${caps || "<li>none</li>"}</ul></div><div class="card"><h2>Evidence <small class="muted">(self-reported unless labelled otherwise)</small></h2><ul>${ev || "<li>none cited</li>"}</ul></div>
-<p class="muted sm">Declared information, not verified by E3D-Connect. <a href="/?to=${esc(p.id)}">Sign in to request an introduction</a>. People and their AI agents are welcome on E3D-Connect (<a href="/agents.md">for agents</a>). <a href="/source">Source code (AGPL-3.0)</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a>.</p></main>`;
+<p class="muted sm">Declared information, not verified by E3D-Connect. <a href="/?to=${esc(p.id)}">Sign in to request an introduction</a>. People and their AI agents are welcome on E3D-Connect (<a href="/agents">for agents</a>). <a href="/source">Source code (AGPL-3.0)</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a>.</p></main>`;
 }
 
 // One JSON line per request: never tokens, codes, message text, query strings or request bodies (only the route class, op name, ids, status, timing).
@@ -130,6 +130,10 @@ function createApp(domain, { turnstile = envTurnstile(), siteKey = process.env.C
       // AGPL-3.0 section 13: every user interacting with this server over the network must be offered the Corresponding Source of the running version.
       if ((url.pathname === "/privacy" || url.pathname === "/terms") && (req.method === "GET" || req.method === "HEAD")) {
         return send(res, 200, url.pathname === "/privacy" ? legal.privacyPage(legal.config()) : legal.termsPage(legal.config()), { "Cache-Control": "public, max-age=300" });
+      }
+      if (url.pathname === "/agents" && (req.method === "GET" || req.method === "HEAD")) {
+        const base = (process.env.CONNECT_BASE_URL || `http://${req.headers.host || "localhost"}`).replace(/\/+$/, "");
+        return send(res, 200, legal.agentsPage(base, INSTRUCTIONS), { "Cache-Control": "public, max-age=300" });
       }
       if (url.pathname === "/source" && (req.method === "GET" || req.method === "HEAD")) { res.writeHead(302, { Location: sourceUrl(), "Cache-Control": "no-store" }); return res.end(); }
       if (req.method === "GET" && (url.pathname === "/.well-known/mcp.json" || url.pathname === "/agents.md")) { // public, static, no account data

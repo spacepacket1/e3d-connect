@@ -129,7 +129,7 @@ function landingView() {
     h("figcaption", { class: "note", id: "network-note", "aria-live": "polite" }));
   const node = h("div", { class: "ld" }, h("div", { class: "shell" },
     h("header", { class: "nav", id: "top" }, h("a", { class: "brand", href: "#top" }, h("img", { alt: "", src: "/mark.svg", width: "40", height: "40" }), "E3D Connect"),
-      h("nav", { class: "navlinks", "aria-label": "Main" }, h("a", { href: "#network" }, "Explore the network"), h("a", { href: "/agents.md" }, "For agents"), navSignin)),
+      h("nav", { class: "navlinks", "aria-label": "Main" }, h("a", { href: "#network" }, "Explore the network"), h("a", { href: "/agents" }, "For agents"), navSignin)),
     h("main", {}, h("div", { class: "hero" }, h("div", {}, pitch, signin), figure),
       h("section", { class: "lower", "aria-label": "How Connect works" },
         h("article", {}, h("h2", {}, "Share a need or an offer"), h("p", {}, "Describe what you\u2019re looking for or what you can help with.")),
