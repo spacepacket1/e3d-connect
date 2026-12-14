@@ -10,6 +10,7 @@ const SCOPES = Object.freeze({
   "search.run": "run and follow up searches in the owner's search sessions, compare, select",
   "intro.request": "request an introduction on the owner's behalf (owner-level quotas apply) and withdraw it",
   "intro.respond": "answer introduction requests addressed to the owner (accept/decline)",
+  "second_opinion": "ask E3D Pilot's models for a second opinion on the owner's shortlist, spending the owner's OWN capped Pilot credits (max 10 runs/day). Off by default",
   "history.read": "read the owner's action history"
 });
 // Never delegable: account/profile publication, delegate management, contact preferences, blocking, org admin, identity links.
