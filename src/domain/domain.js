@@ -133,6 +133,7 @@ function createDomain({ pilotClient = createPilotClient(), dbFile = ":memory:", 
     "need.list": { scope: "need.read", run: (p) => ({ needs: profiles.listNeeds(p) }) },
     "need.view": { scope: "need.read", run: (p, i) => profiles.viewNeed(viewerFor(p), i.needId) },
     "need.board": { scope: "board.read", run: (p, i) => profiles.listBoard(viewerFor(p), i) },
+    "need.draft": { humanOnly: true, run: () => { throw E.invalid("need.draft is only available over the network API"); } },
     "need.publish": { humanOnly: true, mutates: true, run: (p, i) => profiles.setNeedStatus(p, { needId: i.needId, status: i.published === false ? "draft" : "published" }) },
     "need.close": { scope: "need.write", mutates: true, run: (p, i) => profiles.setNeedStatus(p, { needId: i.needId, status: "closed" }) },
     "search.start": { scope: "search.run", mutates: true, run: (p, i) => search.startSession(p, i) },
@@ -219,6 +220,7 @@ function createDomain({ pilotClient = createPilotClient(), dbFile = ":memory:", 
   // after authorization and the search rate limit, and falls back to the rules interpreter if the provider fails.
   async function executeAsync(principal, opName, input = {}) {
     if (opName === "pilot.quote" || opName === "pilot.run") return executePilot(principal, opName, input);
+    if (opName === "need.draft") return executeDraftNeed(principal, input);
     if (opName !== "search.prompt" || typeof model.interpretAsync !== "function") return execute(principal, opName, input);
     let p;
     try { ({ p } = authorize(principal, opName, { noLimit: true })); } catch (e) { return execute(principal, opName, input); } // re-run for uniform audit + error
@@ -243,6 +245,35 @@ function createDomain({ pilotClient = createPilotClient(), dbFile = ":memory:", 
     }
     const clean = { sessionId: input.sessionId, prompt: input.prompt };
     return execute(principal, opName, clean, trusted);
+  }
+
+  // "Draft a need from a sentence": a suggestion only (nothing is saved). The member edits it, then saves through need.upsert as a draft.
+  // The model sees only the sentence the member typed and (optionally) their headline. Falls back to deterministic rules on any failure,
+  // over the daily model cap, or with no model configured. Budget is kept only if the sentence itself states an amount.
+  async function executeDraftNeed(principal, input = {}) {
+    let p;
+    try { ({ p } = authorize(principal, "need.draft", { noLimit: true })); } catch (e) { return execute(principal, "need.draft", input); }
+    const sentence = String(input.sentence || "").replace(/[\u0000-\u0008\u000b-\u001f]/g, " ").trim();
+    if (sentence.length < 8) throw E.invalid("say a little more: one or two sentences about what you need help with");
+    if (sentence.length > 600) throw E.invalid("keep it to 600 characters; you can add detail after");
+    const headline = String(input.headline || "").replace(/[\u0000-\u0008\u000b-\u001f]/g, " ").trim().slice(0, 200);
+    const lim = limiter.take("need_draft_account", p.accountId); if (!lim.ok) throw E.rateLimited(lim.retryAfterMs, "daily draft limit reached");
+    const stated = require("../adapters/model").parseMoney(sentence);
+    const rules = () => model.draftNeed({ sentence });
+    let raw = null, usage = null, adapter = model.name;
+    const dayStart = clock.now() - (clock.now() % 86_400_000), cap = Number(process.env.CONNECT_MODEL_DAILY_CAP || 2000);
+    if (typeof model.draftNeedAsync === "function" && db.prepare("SELECT COUNT(*) n FROM usage_events WHERE platform_model = 1 AND ts >= ?").get(dayStart).n < cap) {
+      const t0 = Date.now();
+      try { const r = await model.draftNeedAsync({ sentence, headline }); raw = r.draft; usage = { ...r.usage, latencyMs: Date.now() - t0 }; }
+      catch (e) { console.error(`[model] need draft failed (${e && e.message ? e.message.slice(0, 120) : "error"}); using rules`); adapter = `${model.name}+fallback`; }
+    } else if (typeof model.draftNeedAsync === "function") adapter = `${model.name}+capped`;
+    if (!raw) raw = rules();
+    const clipS = (v, n) => String(v == null ? "" : v).replace(/[\u0000-\u0008\u000b-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
+    const tags = [...new Set((Array.isArray(raw.tags) ? raw.tags : []).map((t) => clipS(t, 30).toLowerCase()).filter(Boolean))].slice(0, 6);
+    const draft = { title: clipS(raw.title, 100), description: clipS(raw.description, 800), tags, budgetMaxUsd: stated != null ? stated : null };
+    if (!draft.title) Object.assign(draft, rules(), { budgetMaxUsd: stated != null ? stated : null });
+    recordUsage(p, "need.draft", { platformModel: !!usage, inputTokens: usage ? usage.inputTokens : 0, outputTokens: usage ? usage.outputTokens : 0, latencyMs: usage ? usage.latencyMs : 0, source: usage ? "measured" : "estimate" });
+    return { draft, assistant: adapter, notice: "A suggestion written from your own words. Edit it before saving; nothing is saved or published until you do." };
   }
 
   async function executePilot(principal, opName, input) {

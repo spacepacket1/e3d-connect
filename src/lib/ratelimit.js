@@ -12,6 +12,7 @@ const LIMITS = Object.freeze({
   intro_request_owner: { limit: 5, windowMs: DAY },   // owner-level: adding agents does not reset it
   intro_request_recipient: { limit: 20, windowMs: DAY },
   pilot_run_account: { limit: 10, windowMs: DAY },
+  need_draft_account: { limit: 20, windowMs: DAY },
   report_account: { limit: 10, windowMs: DAY },
   write_account: { limit: 300, windowMs: HOUR }
 });

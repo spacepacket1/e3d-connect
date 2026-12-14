@@ -425,6 +425,10 @@ function importDialog(p, draft) {
     };
     const cap = (c) => { const on = h("input", { type: "checkbox", checked: true }), t = h("input", { class: "t", value: c.title }), d = h("textarea", { class: "t", value: c.description }), g = h("input", { class: "t", value: c.tags.join(", "), "aria-label": "Tags" }); rows.push({ kind: "cap", on, t, d, g }); return h("div", { class: "imp" }, h("label", { class: "sw" }, on, h("div", {}, "Capability")), t, d, h("label", { class: "f" }, "Tags (comma separated)"), g); };
     const evi = (e) => { const on = h("input", { type: "checkbox", checked: true }), t = h("input", { class: "t", value: e.title }); rows.push({ kind: "ev", on, t, e }); return h("div", { class: "imp" }, h("label", { class: "sw" }, on, h("div", {}, `Evidence (${e.kind}), self-reported`)), t, e.summary ? h("div", { class: "muted sm" }, e.summary) : null); };
+    const nd = { on: h("input", { type: "checkbox", checked: true }), t: h("input", { class: "t", "aria-label": "Need title" }), d: h("textarea", { class: "t", "aria-label": "Need description" }), g: h("input", { class: "t", "aria-label": "Need tags" }), b: null };
+    const needEdit = h("div", { class: "imp hide" }, h("label", { class: "sw" }, nd.on, h("div", {}, "Save this as a draft need (not published)")), nd.t, nd.d, h("label", { class: "f" }, "Tags (comma separated)"), nd.g);
+    const needBox = h("div", { class: "imp" }, h("h3", {}, "A first need (optional)"), h("p", { class: "muted sm" }, "Your profile says what you offer. If you also need something, say it in a sentence and the assistant will draft a need for you to edit. Skip this if you like."),
+      needDraftBox(draft.profile.headline, (dr) => { nd.t.value = dr.title; nd.d.value = dr.description; nd.g.value = dr.tags.join(", "); nd.b = dr.budgetMaxUsd; needEdit.classList.remove("hide"); }), needEdit);
     const save = h("button", { class: "btn", onclick: async () => {
       save.disabled = true; err.textContent = "";
       try {
@@ -438,15 +442,25 @@ function importDialog(p, draft) {
           if (r.kind === "cap" && r.t.value.trim()) { await op("capability.add", { profileId: res.profileId, title: r.t.value, description: r.d.value, tags: r.g.value.split(",").map((x) => x.trim()).filter(Boolean).slice(0, 8) }); n++; }
           if (r.kind === "ev" && r.t.value.trim()) { await op("evidence.add", { profileId: res.profileId, kind: r.e.kind, title: r.t.value, summary: r.e.summary }); n++; }
         }
+        if (!needEdit.classList.contains("hide") && nd.on.checked && nd.t.value.trim()) { await op("need.upsert", { title: nd.t.value, description: nd.d.value, tags: nd.g.value.split(",").map((x) => x.trim()).filter(Boolean).slice(0, 6), ...(nd.b != null ? { budgetMaxUsd: nd.b } : {}) }); n++; }
         close(); toast(`Saved as a draft (${Object.keys(body).length} field${Object.keys(body).length === 1 ? "" : "s"}, ${n} item${n === 1 ? "" : "s"}). Review, then publish when you are ready.`); render();
       } catch (e) { err.textContent = e.message; save.disabled = false; }
     } }, "Save as draft");
     return h("div", {}, h("h2", {}, "Review your draft"), h("p", { class: "muted sm" }, "Untick anything you do not want, and edit freely. Nothing is saved until you press Save, nothing is published, and everything is stored as self-reported."),
       field("displayName", "Name"), field("headline", "Headline"), field("summary", "About", true), field("location", "Location"),
       draft.capabilities.length ? h("h3", {}, "Capabilities") : null, draft.capabilities.map(cap),
-      draft.evidence.length ? h("h3", {}, "Evidence") : null, draft.evidence.map(evi), err,
+      draft.evidence.length ? h("h3", {}, "Evidence") : null, draft.evidence.map(evi), needBox, err,
       h("div", { class: "row" }, save, h("button", { class: "btn quiet", onclick: close }, "Cancel")));
   });
+}
+// "Draft it for me": the member's own sentence -> an editable suggestion. Nothing is saved here.
+function needDraftBox(headline, onDraft) {
+  const sentence = h("textarea", { class: "t", placeholder: "What do you need help with right now? One or two sentences, e.g. “We need someone to review 40 commercial leases before March, budget around $5,000.”", maxlength: "600", "aria-label": "What you need help with" });
+  const err = h("p", { class: "err" }), btn = h("button", { class: "btn quiet sm", onclick: async () => {
+    err.textContent = ""; btn.disabled = true;
+    try { const r = await op("need.draft", { sentence: sentence.value, headline }); onDraft(r.draft); } catch (e) { err.textContent = e.code === "rate_limited" ? "Daily draft limit reached. You can write it by hand." : e.message; }
+    btn.disabled = false; } }, icon("compass"), "Draft it");
+  return h("div", {}, sentence, h("div", { class: "row" }, btn, h("span", { class: "muted sm" }, "An assistant tidies your own words. Your sentence is sent to an AI model; nothing else about you is.")), err);
 }
 async function profileView() {
   const p = store.mine[0]; const root = h("div", { class: "two" }); const main = h("div", { class: "stack" });
@@ -533,7 +547,7 @@ async function needsView() {
   const { needs } = await op("need.list"); store.needsCache = needs; const root = h("div", { class: "two" });
   const list = h("div", { class: "stack" }, h("h2", {}, "Business needs"), needs.length ? needs.map((n) => h("div", { class: "card" }, h("div", { class: "row" }, h("h3", { class: "grow" }, n.title), chip(n.status, n.status === "published" ? "ok" : "warn")), h("p", { class: "muted" }, n.description), (n.tags || []).map((t) => chip(t)), n.budgetMaxUsd != null ? chip(`budget ≤ ${money(n.budgetMaxUsd)}`, "declared") : null, n.neededBy ? chip(`by ${n.neededBy}`, "declared") : null,
     h("div", { class: "row" }, n.status !== "published" ? h("button", { class: "btn sm", onclick: async () => { await op("need.publish", { needId: n.id }); render(); } }, "Publish") : h("button", { class: "btn quiet sm", onclick: async () => { await op("need.publish", { needId: n.id, published: false }); render(); } }, "Unpublish"), h("button", { class: "btn ghost sm", onclick: () => { store.view = "discover"; store.sessionId = null; store.session = null; ask(`Find providers for: ${n.title}. ${n.description || ""}`.slice(0, 500)); } }, "Find providers")))) : h("div", { class: "card" }, h("p", { class: "muted" }, "No needs yet. Describe one on the right.")));
-  const form = h("aside", { class: "rail" }, h("div", { class: "card" }, h("h3", {}, "New need"), h("label", { class: "f" }, "Title"), h("input", { class: "t", id: "nt" }), h("label", { class: "f" }, "Description"), h("textarea", { class: "t", id: "nd" }), h("label", { class: "f" }, "Tags (comma separated)"), h("input", { class: "t", id: "ng" }),
+  const form = h("aside", { class: "rail" }, h("div", { class: "card" }, h("h3", {}, "New need"), needDraftBox(store.mine && store.mine[0] && store.mine[0].headline, (dr) => { $("#nt").value = dr.title; $("#nd").value = dr.description; $("#ng").value = dr.tags.join(", "); if (dr.budgetMaxUsd != null) $("#nb").value = String(dr.budgetMaxUsd); }), h("label", { class: "f" }, "Title"), h("input", { class: "t", id: "nt" }), h("label", { class: "f" }, "Description"), h("textarea", { class: "t", id: "nd" }), h("label", { class: "f" }, "Tags (comma separated)"), h("input", { class: "t", id: "ng" }),
     h("div", { class: "row" }, h("div", { class: "grow" }, h("label", { class: "f" }, "Budget max, USD"), h("input", { class: "t", id: "nb" })), h("div", { class: "grow" }, h("label", { class: "f" }, "Needed by"), h("input", { class: "t", id: "nn", placeholder: "YYYY-MM-DD" }))),
     h("button", { class: "btn", onclick: async () => { try { await op("need.upsert", { title: $("#nt").value, description: $("#nd").value, tags: $("#ng").value.split(",").map((x) => x.trim()).filter(Boolean), budgetMaxUsd: $("#nb").value || undefined, neededBy: $("#nn").value || undefined }); toast("Saved as draft."); render(); } catch (e) { toast(e.message, true); } } }, "Save draft")));
   root.append(list, form); return root;
