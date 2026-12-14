@@ -106,3 +106,23 @@ test("the real adapter speaks MCP over HTTP to a Pilot-shaped server: bearer key
     assert.equal((await down.quote(KEY, {}).catch((x) => x)).code, "pilot_unavailable");
   } finally { await new Promise((r) => srv.close(r)); }
 });
+
+test("agents: second-opinion tools need the second_opinion scope, use the owner's key, and are attributed to the agent", async () => {
+  const { visibleTools } = require("../src/mcp/tools");
+  const { d, buyer, s, p1, p2, pilot } = await setup();
+  d.execute(buyer, "pilot.connect", { key: KEY });
+  for (const pf of [p1, p2]) d.execute(buyer, "search.select", { sessionId: s.sessionId, ref: `profile:${pf.profileId}`, selected: true });
+  const plain = d.auth.authenticate(d.execute(buyer, "delegate.create", { name: "plain", scopes: ["profile.read", "search.run"] }).token);
+  const spender = d.auth.authenticate(d.execute(buyer, "delegate.create", { name: "spender", scopes: ["search.run", "second_opinion"] }).token);
+  const names = (pr) => visibleTools(d, pr).map((t) => t.name);
+  assert.ok(!names(plain).some((n) => n.startsWith("connect_second_opinion")), "hidden without the scope");
+  assert.deepEqual(names(spender).filter((n) => n.startsWith("connect_second_opinion")).sort(), ["connect_second_opinion_quote", "connect_second_opinion_run"]);
+  assert.equal(await code(() => d.executeAsync(plain, "pilot.quote", { sessionId: s.sessionId })), "forbidden");
+  assert.equal(pilot.calls.length, 0, "a refused agent never reaches Pilot");
+  for (const op of ["pilot.connect", "pilot.status", "pilot.disconnect"]) assert.equal(await code(() => d.executeAsync(spender, op, { key: KEY })), "forbidden", "key management stays human-only");
+  const q = await d.executeAsync(spender, "pilot.quote", { sessionId: s.sessionId }); assert.equal(pilot.calls[0].key, KEY);
+  const r = await d.executeAsync(spender, "pilot.run", { sessionId: s.sessionId, quoteId: q.quoteId }); assert.equal(r.consensus, "majority");
+  assert.ok(!JSON.stringify(r).includes("abcdefghijkl"), "key never returned");
+  const aud = d.db.prepare("SELECT * FROM audit_log WHERE op = 'pilot.run'").all(); assert.ok(aud.length >= 1);
+  assert.match(JSON.stringify(aud), /agent/);
+});
