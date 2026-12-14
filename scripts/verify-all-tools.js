@@ -8,6 +8,7 @@
 //   CONNECT_TOKEN_B=...  delegate token of member B (the "provider"), needs intro.respond
 //   CONNECT_URL=...      default https://connect.e3d.ai/mcp
 //   CONNECT_EXTRA_QUERIES="q1;q2"  extra searches (same session) to shortlist more providers, e.g. "debate"
+//   CONNECT_MAX_CREDITS=100   refuse to run a second opinion whose quote is higher (default 100)
 //   CONNECT_SECOND_OPINION=1   also run the second-opinion tools (SPENDS member A's own Pilot credits, up to the quote)
 //
 // Prerequisites (human-only steps, done in the web UI first):
@@ -94,7 +95,9 @@ const skip = (n, why) => note(n, "SKIP", why);
   else if (!listed.has("connect_second_opinion_quote")) { skip("connect_second_opinion_quote", "A lacks the second_opinion scope"); skip("connect_second_opinion_run", "A lacks the second_opinion scope"); }
   else {
     const q = await call(A, "connect_second_opinion_quote", { sessionId: sid, note: TAG });
-    if (q && q.quoteId) { console.log(`     quote: up to ${q.maxCredits} credits`); await call(A, "connect_second_opinion_run", { sessionId: sid, quoteId: q.quoteId, note: TAG }); }
+    const cap = Number(process.env.CONNECT_MAX_CREDITS || 100);   // refuse to run a second opinion quoted above this
+    if (q && q.quoteId && q.maxCredits > cap) { console.log(`     quote: up to ${q.maxCredits} credits, above CONNECT_MAX_CREDITS=${cap}`); skip("connect_second_opinion_run", `quote ${q.maxCredits} > CONNECT_MAX_CREDITS (${cap}); raise it to run`); }
+    else if (q && q.quoteId) { console.log(`     quote: up to ${q.maxCredits} credits`); await call(A, "connect_second_opinion_run", { sessionId: sid, quoteId: q.quoteId, note: TAG }); }
     else skip("connect_second_opinion_run", "no quote (need >= 2 shortlisted providers and a connected Pilot key)");
   }
 
