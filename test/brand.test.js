@@ -30,3 +30,13 @@ test("OAuth consent page: permission checkboxes are rendered (not stringified) a
   assert.match(src, /replaceChildren\(\.\.\.kids\.flat\(Infinity\)\)/, "nested arrays of nodes must be flattened");
   assert.match(src, /filter\(\(s\) => s !== "private\.read" && s !== "second_opinion"\)/);
 });
+
+test("landing page carries link-preview tags and the share card is a 1200x630 PNG", () => {
+  const fs = require("node:fs"), path = require("node:path");
+  const html = fs.readFileSync(path.join(__dirname, "../ui/index.html"), "utf8");
+  for (const m of ['property="og:image" content="https://connect.e3d.ai/share-card.png"', 'name="twitter:card" content="summary_large_image"', 'property="og:title"', 'property="og:description"']) assert.ok(html.includes(m), m);
+  const png = fs.readFileSync(path.join(__dirname, "../ui/share-card.png"));
+  assert.equal(png.subarray(1, 4).toString(), "PNG");
+  assert.equal(png.readUInt32BE(16), 1200); assert.equal(png.readUInt32BE(20), 630);
+  assert.ok(png.length < 300 * 1024, "keep the card small enough for crawlers");
+});
