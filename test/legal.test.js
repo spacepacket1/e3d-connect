@@ -45,3 +45,16 @@ test("account.delete clears the browser cookie", async () => {
     assert.equal((await (await fetch(base + "/api/session", { headers: { cookie } })).json()).signedIn, false);
   } finally { await new Promise((r) => app.close(r)); delete process.env.CONNECT_BASE_URL; }
 });
+
+test("HTTP: static files answer HEAD like GET, without a body; unknown paths still 404", async () => {
+  const d = createDomain({ dbFile: ":memory:", secret: "x".repeat(40) });
+  const app = createApp(d, { dev: false, demo: false, log: null, turnstile: null, snsVerify: async () => false });
+  await new Promise((r) => app.listen(0, "127.0.0.1", r)); const base = `http://127.0.0.1:${app.address().port}`;
+  try {
+    const g = await fetch(base + "/share-card.png"), h = await fetch(base + "/share-card.png", { method: "HEAD" });
+    assert.equal(g.status, 200); assert.equal(h.status, 200);
+    assert.equal(h.headers.get("content-type"), "image/png");
+    assert.equal((await h.arrayBuffer()).byteLength, 0);
+    assert.equal((await fetch(base + "/nope.png", { method: "HEAD" })).status, 404);
+  } finally { await new Promise((r) => app.close(r)); d.close && d.close(); }
+});
