@@ -39,10 +39,19 @@ function keywordsOf(text) {
   return [...new Set(text.toLowerCase().replace(/\$[\d,.]+k?/g, " ").replace(/\d{4}-\d{2}-\d{2}/g, " ").replace(/[^a-z0-9+#\- ]/g, " ").split(/\s+/).filter((w) => w.length > 2 && !STOP.has(w)))].slice(0, 12);
 }
 
+// Deterministic fallback for "draft a need from a sentence": restates the person's own words, invents nothing.
+function draftNeedRules({ sentence }) {
+  const text = String(sentence || "").replace(/\s+/g, " ").trim();
+  const first = (text.split(/(?<=[.!?])\s+/)[0] || text).replace(/^(we|i)\s+(need|want|are looking for|am looking for|\'re looking for)\s+/i, "").replace(/[.!?]+$/, "");
+  const title = (first.charAt(0).toUpperCase() + first.slice(1)).slice(0, 100);
+  return { title, description: text.slice(0, 800), tags: keywordsOf(text).slice(0, 5), budgetMaxUsd: parseMoney(text) };
+}
+
 function createDevModel() {
   return {
     name: "dev-rules-v1",
     isModel: false, // no LLM involved
+    draftNeed: draftNeedRules,
     interpret({ prompt, ctx }) {
       const text = String(prompt || "").trim();
       if (!text) return { intent: "clarify", clarify: "Describe what your business needs, e.g. “Find providers who can automate contract review…”." };

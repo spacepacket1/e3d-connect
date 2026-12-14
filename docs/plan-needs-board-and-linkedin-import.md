@@ -1,6 +1,6 @@
 # Plan: needs board and LinkedIn import
 
-Status: needs board v1 (members-only, "I can help", MCP browse tool) is live (PR #14). The LinkedIn import is built (browser-side parsing, review screen) in PR for branch feat/linkedin-import. Public need pages and the optional first-need draft are not built. Written 2026-12-13.
+Status: needs board v1 (members-only, "I can help", MCP browse tool) is live (PR #14). The LinkedIn import is built (browser-side parsing, review screen) in PR for branch feat/linkedin-import. The first-need draft is built as a one-sentence assistant (PR for branch feat/need-draft). Public need pages are not built. Written 2026-12-13.
 
 ## Why these two
 
