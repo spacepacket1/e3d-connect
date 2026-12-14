@@ -3,6 +3,7 @@
 // external agents use. This file holds no authorization logic. Dynamic text only ever goes through textContent / text nodes, and
 // no inline styles are used (CSP). Wording rule: "declared" = stated by the member, "evidence" = cited reference (self-reported
 // unless a verifier is shown), "not known yet" = missing. Nothing here is verified by E3D-Connect in v0.
+import { readExport, buildDraft } from "/linkedin-import.js";
 const $ = (s, el = document) => el.querySelector(s);
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
@@ -402,6 +403,51 @@ function introDialog(it) {
 }
 
 // ---------- profile ----------
+// ---------- start from a LinkedIn export (own file only, read in this browser, reviewed before saving) ----------
+function linkedinCard(p) {
+  const file = h("input", { type: "file", accept: ".zip,.csv", multiple: true, id: "li-file", "aria-label": "LinkedIn export file" }), err = h("p", { class: "err" });
+  return h("div", { class: "card" }, h("h3", {}, "Start from your LinkedIn export"),
+    h("p", { class: "muted sm" }, "Use the data export LinkedIn gives you about your own account. The file is read in this browser and is not uploaded. You review a draft first, and only what you approve is saved, as self-reported text. Nothing is published."),
+    h("details", {}, h("summary", { class: "sm" }, "How to get the export"), h("p", { class: "muted sm" }, "In LinkedIn, open Settings & Privacy, then Data privacy, then Get a copy of your data. Choose the Profile, Positions and Skills items (or the full archive). LinkedIn emails you a download link. Menu names can change. Then choose the downloaded .zip here. This reads only those files and ignores your connections, messages and everything about other people.")),
+    h("div", { class: "row" }, file, h("button", { class: "btn sm", onclick: async () => {
+      err.textContent = ""; const files = [...file.files]; if (!files.length) { err.textContent = "Choose your LinkedIn export (.zip) first."; return; }
+      try { const draft = buildDraft(await readExport(files)); if (!draft.profile.displayName && !draft.capabilities.length && !draft.evidence.length) { err.textContent = "I could not find a Profile, Positions or Skills file in that. Make sure it is the export for your own account."; return; } importDialog(p, draft); }
+      catch (e) { err.textContent = e.message || "That file could not be read."; } } }, "Review draft")), err);
+}
+function importDialog(p, draft) {
+  overlay("modal", (close) => {
+    const err = h("p", { class: "err" }), rows = [];
+    const field = (key, label, area) => {
+      const v = draft.profile[key]; if (!v) return null;
+      const cur = p && p[key], on = h("input", { type: "checkbox", checked: !cur }), inp = area ? h("textarea", { class: "t", value: v }) : h("input", { class: "t", value: v });
+      rows.push({ kind: "field", key, on, inp });
+      return h("div", { class: "imp" }, h("label", { class: "sw" }, on, h("div", {}, h("div", {}, label), cur ? h("div", { class: "muted sm" }, "You already have text here; ticking this replaces it.") : null)), inp);
+    };
+    const cap = (c) => { const on = h("input", { type: "checkbox", checked: true }), t = h("input", { class: "t", value: c.title }), d = h("textarea", { class: "t", value: c.description }), g = h("input", { class: "t", value: c.tags.join(", "), "aria-label": "Tags" }); rows.push({ kind: "cap", on, t, d, g }); return h("div", { class: "imp" }, h("label", { class: "sw" }, on, h("div", {}, "Capability")), t, d, h("label", { class: "f" }, "Tags (comma separated)"), g); };
+    const evi = (e) => { const on = h("input", { type: "checkbox", checked: true }), t = h("input", { class: "t", value: e.title }); rows.push({ kind: "ev", on, t, e }); return h("div", { class: "imp" }, h("label", { class: "sw" }, on, h("div", {}, `Evidence (${e.kind}), self-reported`)), t, e.summary ? h("div", { class: "muted sm" }, e.summary) : null); };
+    const save = h("button", { class: "btn", onclick: async () => {
+      save.disabled = true; err.textContent = "";
+      try {
+        const body = {}; const names = { displayName: "displayName", headline: "headline", summary: "summary", location: "location" };
+        for (const r of rows) if (r.kind === "field" && r.on.checked && r.inp.value.trim()) body[names[r.key]] = r.inp.value;
+        if (!p && !body.displayName) throw new Error("A profile needs a name. Tick the name, or create the profile first.");
+        const res = Object.keys(body).length || !p ? await op("profile.upsert", body) : { profileId: p.id };
+        let n = 0;
+        for (const r of rows) {
+          if (!r.on.checked) continue;
+          if (r.kind === "cap" && r.t.value.trim()) { await op("capability.add", { profileId: res.profileId, title: r.t.value, description: r.d.value, tags: r.g.value.split(",").map((x) => x.trim()).filter(Boolean).slice(0, 8) }); n++; }
+          if (r.kind === "ev" && r.t.value.trim()) { await op("evidence.add", { profileId: res.profileId, kind: r.e.kind, title: r.t.value, summary: r.e.summary }); n++; }
+        }
+        close(); toast(`Saved as a draft (${Object.keys(body).length} field${Object.keys(body).length === 1 ? "" : "s"}, ${n} item${n === 1 ? "" : "s"}). Review, then publish when you are ready.`); render();
+      } catch (e) { err.textContent = e.message; save.disabled = false; }
+    } }, "Save as draft");
+    return h("div", {}, h("h2", {}, "Review your draft"), h("p", { class: "muted sm" }, "Untick anything you do not want, and edit freely. Nothing is saved until you press Save, nothing is published, and everything is stored as self-reported."),
+      field("displayName", "Name"), field("headline", "Headline"), field("summary", "About", true), field("location", "Location"),
+      draft.capabilities.length ? h("h3", {}, "Capabilities") : null, draft.capabilities.map(cap),
+      draft.evidence.length ? h("h3", {}, "Evidence") : null, draft.evidence.map(evi), err,
+      h("div", { class: "row" }, save, h("button", { class: "btn quiet", onclick: close }, "Cancel")));
+  });
+}
 async function profileView() {
   const p = store.mine[0]; const root = h("div", { class: "two" }); const main = h("div", { class: "stack" });
   const f = (id, label, val, area) => [h("label", { class: "f" }, label), area ? h("textarea", { class: "t", id, value: val || "" }) : h("input", { class: "t", id, value: val || "" })];
@@ -422,6 +468,7 @@ async function profileView() {
     }
   }
   if (p) main.append(photoCard(p));
+  main.append(linkedinCard(p));
   main.append(form);
   if (p) {
     main.append(...capsEvidence(p, true));

@@ -135,3 +135,4 @@ pre.code{background:var(--surface-2);border:1px solid var(--border);border-radiu
 .preview-text{white-space:pre-wrap;max-height:240px;overflow:auto;background:var(--surface-2);padding:10px;border-radius:8px}.pre-wrap{white-space:pre-wrap}
 
 .tagrow{display:flex;flex-wrap:wrap;gap:6px}.chip.pick{cursor:pointer;border:1px solid var(--border);background:var(--surface);font:inherit;font-size:12px}.chip.pick.on{background:var(--accent-strong);color:var(--on-accent);border-color:var(--accent-strong)}
+.imp{border-top:1px solid var(--border);padding:12px 0}.imp .t{margin-top:6px}.imp textarea.t{min-height:84px}
