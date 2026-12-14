@@ -25,6 +25,8 @@ test("HTTP: /privacy and /terms are public; sign-in page and profile pages link 
     for (const p of ["/privacy", "/terms"]) { const r = await fetch(base + p); assert.equal(r.status, 200); assert.match(r.headers.get("content-type"), /text\/html/); assert.match(await r.text(), /Last updated/); }
     assert.match(await (await fetch(base + "/")).text(), /href="\/privacy"/);
     assert.match(await (await fetch(base + "/agents.md")).text(), /\/terms/);
+    const ag = await fetch(base + "/agents"); assert.equal(ag.status, 200); assert.match(ag.headers.get("content-type"), /text\/html/);
+    const agt = await ag.text(); assert.match(agt, /E3D-Connect for agents/); assert.match(agt, /connect\.example\.com\/mcp/); assert.match(agt, /href="\/style\.css"/);
   } finally { await new Promise((r) => app.close(r)); delete process.env.CONNECT_BASE_URL; }
 });
 

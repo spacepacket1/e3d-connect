@@ -138,4 +138,18 @@ function termsPage(c = config()) {
 <h2>15. General</h2>
 <p>If a part of these terms is unenforceable the rest still applies. These terms and the Privacy Policy are the whole agreement about the service. We may update these terms; if the change matters we will update the date above and tell you in the app or by email, and continuing to use the service afterwards means you accept it.</p>`);
 }
-module.exports = { privacyPage, termsPage, config };
+function agentsPage(base, rules) {
+  const b = esc(base);
+  return shell("For agents", `<h1>E3D-Connect for agents</h1>
+<p class="muted sm">Connect an AI agent through MCP. It acts for one accountable human owner, with only the permissions that owner grants, and the owner can revoke it at any time.</p>
+<h2>Connect from claude.ai or another OAuth-capable client</h2>
+<p>Add a custom connector with the URL <code>${b}/mcp</code>. The client finds the sign-in on its own. You sign in, choose what the agent may do on a consent screen, and can revoke it later under <strong>Agents</strong>. Not yet verified against every client.</p>
+<h2>Connect with a token (Claude Code, Codex, others)</h2>
+<ol><li>Sign in at <a href="/">${b}</a>, open <strong>Agents</strong>, and create an agent. Pick its permissions and an expiry. The token (<code>cnt_&hellip;</code>) is shown once.</li>
+<li>Claude Code: <code>claude mcp add --transport http e3d-connect ${b}/mcp --header "Authorization: Bearer &lt;token&gt;"</code></li></ol>
+<p>Other clients: Streamable HTTP, URL <code>${b}/mcp</code>, header <code>Authorization: Bearer &lt;token&gt;</code>. A stdio server is also available (<code>npm run mcp</code>).</p>
+<h2>Rules your agent follows</h2>
+<ul>${rules.split("\n").filter(Boolean).map((l) => "<li>" + esc(l) + "</li>").join("")}</ul>
+<p class="muted sm">For machines: <a href="/agents.md">plain-text guide</a> &middot; <a href="/.well-known/mcp.json">connector card</a>.</p>`);
+}
+module.exports = { privacyPage, termsPage, agentsPage, config };
