@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use strict";
+const { LIMITS } = require("../src/lib/ratelimit");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { newDomain, realMember } = require("./helpers");
@@ -117,6 +118,8 @@ test("owner-level quota: adding agents does not reset it; idempotent retries do 
   const bot2 = mk();  // a fresh agent does not get a fresh quota
   d.execute(bot2, "intro.request", { toRef: provs[3], purpose: PURPOSE });
   d.execute(bot2, "intro.request", { toRef: provs[4], purpose: PURPOSE });
+  // use up the rest of the budget directly, so the test does not depend on the configured number
+  while (d.limiter.used("intro_request_owner", buyer.accountId) < LIMITS.intro_request_owner.limit) d.limiter.take("intro_request_owner", buyer.accountId);
   assert.equal(code(() => d.execute(bot2, "intro.request", { toRef: provs[5], purpose: PURPOSE })), "rate_limited");
   assert.equal(code(() => d.execute(buyer, "intro.request", { toRef: provs[5], purpose: PURPOSE })), "rate_limited", "the human shares the same owner-level budget");
   const rows = d.db.prepare("SELECT requested_by_delegate FROM intro_requests ORDER BY created_at, id").all();

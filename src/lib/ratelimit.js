@@ -9,7 +9,7 @@ const LIMITS = Object.freeze({
   login_code_email: { limit: 3, windowMs: HOUR },
   login_code_attempt: { limit: 10, windowMs: HOUR },
   search_account: { limit: 60, windowMs: HOUR },
-  intro_request_owner: { limit: 5, windowMs: DAY },   // owner-level: adding agents does not reset it
+  intro_request_owner: { limit: 100, windowMs: DAY },   // owner-level: adding agents does not reset it
   intro_request_recipient: { limit: 20, windowMs: DAY },
   pilot_run_account: { limit: 10, windowMs: DAY },
   need_draft_account: { limit: 20, windowMs: DAY },
