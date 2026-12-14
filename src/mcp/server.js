@@ -4,7 +4,7 @@ const { Server } = require("@modelcontextprotocol/sdk/server/index.js");
 const { CallToolRequestSchema, ListToolsRequestSchema } = require("@modelcontextprotocol/sdk/types.js");
 const { StreamableHTTPServerTransport } = require("@modelcontextprotocol/sdk/server/streamableHttp.js");
 const { DomainError } = require("../domain/errors");
-const { TOOLS, visibleTools } = require("./tools");
+const { TOOLS, META, annotationsFor, visibleTools } = require("./tools");
 
 // Delivered to every client at initialize. Mirrors /agents.md. Tells an agent how to behave, not what exists (tools/list does that).
 const INSTRUCTIONS = [
@@ -21,7 +21,7 @@ const INSTRUCTIONS = [
 function buildServer(domain, principal) {
   const server = new Server({ name: "e3d-connect", version: "0.1.0" }, { capabilities: { tools: {} }, instructions: INSTRUCTIONS });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: visibleTools(domain, principal).map((t) => ({ name: t.name, description: t.d, inputSchema: t.s, annotations: { readOnlyHint: !!t.ro, idempotentHint: !!t.ro, destructiveHint: false, openWorldHint: false } }))
+    tools: visibleTools(domain, principal).map((t) => ({ name: t.name, title: META[t.name].title, description: t.d, inputSchema: t.s, annotations: annotationsFor(t) }))
   }));
   server.setRequestHandler(CallToolRequestSchema, async (req) => {
     const t = TOOLS.find((x) => x.name === req.params.name);

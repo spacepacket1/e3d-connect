@@ -31,7 +31,37 @@ const TOOLS = [
   { name: "connect_history", op: "history.list", d: "Action history for the owner, including delegated-agent actions.", s: obj({ limit: num }), ro: true }
 ];
 
+// Directory review wants a human-readable title and accurate hints on every tool.
+//  destructive: can overwrite or cancel existing data; idempotent: repeating the same call changes nothing more;
+//  external: reaches outside this server (emails a third party, or calls E3D Pilot and spends the owner's credits).
+const META = {
+  connect_whoami: { title: "Who am I acting as" },
+  connect_my_profiles: { title: "My profiles" },
+  connect_view_profile: { title: "View a profile" },
+  connect_upsert_profile: { title: "Create or update a profile draft", destructive: true, idempotent: true },
+  connect_add_capability: { title: "Add a capability" },
+  connect_add_evidence: { title: "Add evidence" },
+  connect_upsert_need: { title: "Create or update a need draft", destructive: true, idempotent: true },
+  connect_list_needs: { title: "My needs" },
+  connect_browse_needs: { title: "Browse the needs board" },
+  connect_start_search: { title: "Start a search" },
+  connect_search_prompt: { title: "Search, narrow or compare" },
+  connect_get_search: { title: "Get a search session" },
+  connect_select_result: { title: "Shortlist a result", idempotent: true },
+  connect_second_opinion_quote: { title: "Price a second opinion", external: true },
+  connect_second_opinion_run: { title: "Run a second opinion (spends credits)", external: true },
+  connect_request_introduction: { title: "Request an introduction", external: true },
+  connect_list_introductions: { title: "List introductions" },
+  connect_respond_introduction: { title: "Respond to an introduction request", destructive: true, external: true },
+  connect_withdraw_introduction: { title: "Withdraw an introduction request", destructive: true, idempotent: true },
+  connect_history: { title: "Action history" }
+};
+function annotationsFor(t) {
+  const m = META[t.name] || {};
+  return { title: m.title, readOnlyHint: !!t.ro, idempotentHint: !!t.ro || !!m.idempotent, destructiveHint: !t.ro && !!m.destructive, openWorldHint: !!m.external };
+}
+
 function visibleTools(domain, principal) {
   return TOOLS.filter((t) => { const op = domain.OPS[t.op]; return op && !op.humanOnly && (!op.scope || principal.actor === "human" || principal.scopes.has(op.scope)); });
 }
-module.exports = { TOOLS, visibleTools };
+module.exports = { TOOLS, META, annotationsFor, visibleTools };

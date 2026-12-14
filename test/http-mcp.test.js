@@ -104,3 +104,17 @@ test("HTTP: auth required, human-only ops refuse agent tokens, public page unifo
     assert.ok([413, 400].includes(big.status));
   } finally { t.close(); }
 });
+
+test("every MCP tool has a title and accurate annotations (directory review)", () => {
+  const { TOOLS, META, annotationsFor } = require("../src/mcp/tools");
+  for (const t of TOOLS) {
+    const m = META[t.name];
+    assert.ok(m && m.title && m.title.length >= 5, `${t.name} needs a title`);
+    const a = annotationsFor(t);
+    assert.equal(a.title, m.title);
+    if (t.ro) assert.equal(a.destructiveHint, false, `${t.name} is read-only so cannot be destructive`);
+  }
+  assert.deepEqual(Object.keys(META).sort(), TOOLS.map((t) => t.name).sort(), "META and TOOLS must list the same tools");
+  assert.equal(annotationsFor(TOOLS.find((t) => t.name === "connect_second_opinion_run")).openWorldHint, true);
+  assert.equal(annotationsFor(TOOLS.find((t) => t.name === "connect_withdraw_introduction")).destructiveHint, true);
+});
