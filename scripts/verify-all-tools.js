@@ -63,17 +63,23 @@ const skip = (n, why) => note(n, "SKIP", why);
   await call(A, "connect_browse_needs", { limit: 5 });
 
   const st = await call(A, "connect_start_search", { target: "providers" });
-  const sid = st && st.sessionId;
+  const sid = st && st.sessionId; let shortlisted = 0;
   if (sid) {
-    const sp = await call(A, "connect_search_prompt", { sessionId: sid, prompt: `Find providers like: ${pB.headline || pB.displayName}` });
+    // search by what B actually declares (matching reads declared capabilities, not headlines)
+    const cap = (pB.capabilities || [])[0];
+    const want = cap ? `I need someone who can: ${cap.title}${cap.tags && cap.tags.length ? " " + cap.tags.join(" ") : ""}` : `Find providers like: ${pB.headline || pB.displayName}`;
+    const sp = await call(A, "connect_search_prompt", { sessionId: sid, prompt: want });
     await call(A, "connect_get_search", { sessionId: sid });
-    await call(A, "connect_select_result", { sessionId: sid, ref: `profile:${idB}`, selected: true });
-    // shortlist up to 2 more shown providers (never A itself) so the second-opinion quote has 2-4 to price
-    const shown = ((sp && sp.response && sp.response.blocks || []).find((b) => b.type === "results") || { items: [] }).items;
-    for (const it of shown.filter((i) => i.ref !== `profile:${idB}` && i.ref !== `profile:${idA}`).slice(0, 2)) { try { await A.callTool({ name: "connect_select_result", arguments: { sessionId: sid, ref: it.ref, selected: true } }); } catch (e) {} }
+    // select only what was actually shown (the server rejects anything else); prefer B, up to 3 results
+    const shown = ((sp && sp.response && sp.response.blocks || []).find((b) => b.type === "results") || { items: [] }).items.map((i) => i.ref).filter((r) => r !== `profile:${idA}`);
+    shown.sort((x, y) => (y === `profile:${idB}`) - (x === `profile:${idB}`));
+    if (!shown.length) note("connect_select_result", "FAIL", "the search showed no results, so there is nothing to shortlist (is B's capability searchable?)");
+    else { await call(A, "connect_select_result", { sessionId: sid, ref: shown[0], selected: true }); for (const r of shown.slice(1, 3)) { try { await A.callTool({ name: "connect_select_result", arguments: { sessionId: sid, ref: r, selected: true } }); } catch (e) {} } }
+    shortlisted = shown.slice(0, 3).length;
   } else for (const n of ["connect_search_prompt", "connect_get_search", "connect_select_result"]) skip(n, "no search session");
 
   if (!SO) { skip("connect_second_opinion_quote", "set CONNECT_SECOND_OPINION=1 to test (spends A's Pilot credits)"); skip("connect_second_opinion_run", "set CONNECT_SECOND_OPINION=1"); }
+  else if (shortlisted < 2) { skip("connect_second_opinion_quote", `needs >= 2 shortlisted providers; the search showed ${shortlisted}. Publish one more provider with a matching capability`); skip("connect_second_opinion_run", "same reason"); }
   else if (!listed.has("connect_second_opinion_quote")) { skip("connect_second_opinion_quote", "A lacks the second_opinion scope"); skip("connect_second_opinion_run", "A lacks the second_opinion scope"); }
   else {
     const q = await call(A, "connect_second_opinion_quote", { sessionId: sid, note: TAG });
@@ -81,12 +87,20 @@ const skip = (n, why) => note(n, "SKIP", why);
     else skip("connect_second_opinion_run", "no quote (need >= 2 shortlisted providers and a connected Pilot key)");
   }
 
-  const purpose = `${TAG} Test introduction request from the tool verification script. Please ignore or decline.`;
-  const r1 = await call(A, "connect_request_introduction", { toRef: `profile:${idB}`, purpose, sharedFields: ["profile"], sessionId: sid, idempotencyKey: `vat-1-${Date.now()}` });
+  // Introductions. A declined request starts a 30-day cooling-off for that requester->recipient pair, so the script
+  // ANSWERS WITH "accept" (no contact details shared) to stay re-runnable, and if A->B is already cooling off from an
+  // earlier run it uses B->A instead (both members need a published profile or need).
+  const purpose = `${TAG} Test introduction request from the tool verification script. Please ignore.`;
+  const probe = async (c, args) => { try { const r = await c.callTool({ name: "connect_request_introduction", arguments: args }); return r.isError ? { err: r.content[0].text } : { v: parse(r) }; } catch (e) { return { err: e.message }; } };
+  let dir = { from: A, to: B, toId: idB, who: "A->B" };
+  const key = () => `vat-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  let r1 = await probe(dir.from, { toRef: `profile:${dir.toId}`, purpose, sharedFields: ["profile"], idempotencyKey: key() });
+  if (r1.err && /cannot_send/.test(r1.err) && idA) { dir = { from: B, to: A, toId: idA, who: "B->A" }; r1 = await probe(dir.from, { toRef: `profile:${dir.toId}`, purpose, sharedFields: ["profile"], idempotencyKey: key() }); }
+  if (r1.v) { note("connect_request_introduction", "PASS", dir.who); } else note("connect_request_introduction", "FAIL", String(r1.err).slice(0, 160));
   await call(A, "connect_list_introductions");
-  if (r1 && r1.requestId) await call(A, "connect_withdraw_introduction", { requestId: r1.requestId }); else skip("connect_withdraw_introduction", "no request to withdraw");
-  const r2 = await call(A, "connect_request_introduction", { toRef: `profile:${idB}`, purpose: purpose + " (second)", sharedFields: ["profile"], sessionId: sid, idempotencyKey: `vat-2-${Date.now()}` });
-  if (r2 && r2.requestId) await call(B, "connect_respond_introduction", { requestId: r2.requestId, decision: "decline", reason: "tool verification script" }); else skip("connect_respond_introduction", "no request to answer");
+  if (r1.v && r1.v.requestId) await call(dir.from, "connect_withdraw_introduction", { requestId: r1.v.requestId }); else skip("connect_withdraw_introduction", "no request to withdraw");
+  const r2 = r1.v ? await probe(dir.from, { toRef: `profile:${dir.toId}`, purpose: purpose + " (second)", sharedFields: ["profile"], idempotencyKey: key() }) : { err: "no first request" };
+  if (r2.v && r2.v.requestId) await call(dir.to, "connect_respond_introduction", { requestId: r2.v.requestId, decision: "accept", shareEmail: false }); else skip("connect_respond_introduction", "no request to answer: " + String(r2.err).slice(0, 100));
   await call(A, "connect_history", { limit: 10 });
 
   const missing = TOOLS.map((t) => t.name).filter((n) => !result[n]);
