@@ -20,6 +20,7 @@ const ICONS = {
   search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.4 15.4L20 20"/>',
   compass: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.6 2.4 3.9 5.4 3.9 9s-1.3 6.6-3.9 9c-2.6-2.4-3.9-5.4-3.9-9S9.4 5.4 12 3z"/>',
   users: '<circle cx="9" cy="8" r="3.2"/><path d="M3.5 19.5c.4-3.2 2.7-5.2 5.5-5.2s5.1 2 5.5 5.2"/><circle cx="17" cy="9" r="2.4"/><path d="M15.8 14.4c2.8-.3 4.8 1.4 5.2 4.6"/>',
+  board: '<rect x="3.5" y="4" width="7" height="9" rx="1.8"/><rect x="13.5" y="4" width="7" height="5.5" rx="1.8"/><rect x="13.5" y="12.5" width="7" height="7.5" rx="1.8"/><rect x="3.5" y="16.5" width="7" height="3.5" rx="1.8"/>',
   brief: '<rect x="3" y="8" width="18" height="12" rx="2.5"/><path d="M9 8V6.5A1.5 1.5 0 0 1 10.5 5h3A1.5 1.5 0 0 1 15 6.5V8"/><path d="M3 13.2h18"/>',
   bot: '<rect x="5" y="8" width="14" height="11" rx="3.5"/><path d="M12 8V5.2"/><circle cx="12" cy="4" r="1.2"/><circle cx="9.3" cy="13.4" r="0.9"/><circle cx="14.7" cy="13.4" r="0.9"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5.2l3.2 1.9"/>',
@@ -145,7 +146,7 @@ function landingView() {
 }
 
 // ---------- shell ----------
-const NAV = [["discover", "Discover", "compass"], ["intros", "Introductions", "users"], ["needs", "Needs", "brief"], ["agents", "Agents", "bot"], ["history", "History", "clock"]];
+const NAV = [["discover", "Discover", "compass"], ["intros", "Introductions", "users"], ["board", "Board", "board"], ["needs", "My needs", "brief"], ["agents", "Agents", "bot"], ["history", "History", "clock"]];
 function topbar() {
   const q = h("input", { placeholder: "Search for providers, e.g. “contract review automation”", "aria-label": "Search", onkeydown: (e) => { if (e.key === "Enter" && q.value.trim()) { store.view = "discover"; ask(q.value.trim()); q.value = ""; } } });
   const name = (store.mine && store.mine[0] && store.mine[0].displayName) || (store.me && store.me.email) || "";
@@ -199,7 +200,7 @@ async function render() {
     const [mine, intros] = await Promise.all([op("profile.mine"), op("intro.list")]);
     store.mine = mine.profiles.filter((p) => p.kind === "person"); store.agentProfiles = mine.profiles.filter((p) => p.kind === "agent"); store.orgs = mine.organizations;
     store.pending = intros.incoming.filter((r) => r.status === "pending").length;
-    const views = { discover: discoverView, profile: profileView, needs: needsView, intros: introsView, agents: agentsView, history: historyView };
+    const views = { discover: discoverView, profile: profileView, board: boardView, needs: needsView, intros: introsView, agents: agentsView, history: historyView };
     const content = await views[store.view]({ intros });
     mount(app, store.me.synthetic ? h("div", { class: "banner" }, "SYNTHETIC DEMO ACCOUNT. Every person and organization here is fictional demo data.") : null, passkeyBanner(), topbar(), h("main", { class: "wrap" }, content));
   } catch (e) { if (store.token) mount(app, topbar(), h("main", { class: "wrap" }, h("div", { class: "card" }, h("p", { class: "err" }, e.message)))); }
@@ -349,6 +350,41 @@ function capsEvidence(p, editable) {
     editable ? h("button", { class: "x", "aria-label": "Remove", onclick: async () => { await op("capability.remove", { capabilityId: c.id }); render(); } }, icon("x")) : null)) : h("p", { class: "muted" }, "None declared.")),
   h("div", { class: "card" }, h("h2", {}, "Evidence"), p.evidence.length ? p.evidence.map((e) => h("div", { class: "item" }, h("div", { class: "grow" }, h("strong", {}, e.title), h("div", { class: "muted sm" }, e.summary || ""), chip(`tier: ${e.tier.replace("_", "-")}`, "tier"), e.visibility === "private" ? chip("private", "warn") : null, e.url ? h("a", { href: e.url, target: "_blank", rel: "nofollow noopener" }, "open reference") : null))) : h("p", { class: "muted" }, "No evidence cited."), h("p", { class: "muted sm" }, "Self-reported unless a verifier is named."))];
 }
+// ---------- needs board (read-only) ----------
+const boardState = { q: "", tag: "", budgetMax: "", offset: 0 };
+async function boardView() {
+  const r = await op("need.board", { q: boardState.q || undefined, tag: boardState.tag || undefined, budgetMax: boardState.budgetMax || undefined, offset: boardState.offset, limit: 20 });
+  const go = (patch) => { Object.assign(boardState, { offset: 0 }, patch); render(); };
+  const qi = h("input", { class: "t", id: "bq", placeholder: "Search needs", value: boardState.q, onkeydown: (e) => { if (e.key === "Enter") go({ q: qi.value.trim() }); } });
+  const bi = h("input", { class: "t", id: "bb", placeholder: "Max budget, USD", inputmode: "numeric", value: boardState.budgetMax, onkeydown: (e) => { if (e.key === "Enter") go({ budgetMax: bi.value.replace(/[^0-9]/g, "") }); } });
+  const filters = h("div", { class: "card" }, h("h3", {}, "Filter"), h("label", { class: "f" }, "Words"), qi, h("label", { class: "f" }, "Budget up to"), bi,
+    h("div", { class: "row" }, h("button", { class: "btn sm", onclick: () => go({ q: qi.value.trim(), budgetMax: bi.value.replace(/[^0-9]/g, "") }) }, "Apply"), h("button", { class: "btn quiet sm", onclick: () => go({ q: "", tag: "", budgetMax: "" }) }, "Clear")),
+    r.tags.length ? h("div", {}, h("label", { class: "f" }, "Topics"), h("div", { class: "tagrow" }, r.tags.map((t) => h("button", { class: `chip pick${boardState.tag === t ? " on" : ""}`, onclick: () => go({ tag: boardState.tag === t ? "" : t }) }, t)))) : null);
+  const card = (n) => h("div", { class: "card" }, h("div", { class: "row" }, h("h3", { class: "grow" }, n.title), n.budgetMaxUsd != null ? chip(`up to ${money(n.budgetMaxUsd)}`) : null),
+    h("p", { class: "pre-wrap" }, n.description || ""), h("div", {}, (n.tags || []).map((t) => chip(t))),
+    h("p", { class: "muted sm" }, `Posted by ${n.postedBy}`, n.ownerProfileSlug ? h("span", {}, " · ", h("a", { href: `/p/${n.ownerProfileSlug}`, target: "_blank", rel: "noopener" }, "profile")) : null, n.neededBy ? ` · needed by ${n.neededBy}` : "", ` · ${new Date(n.postedAt).toLocaleDateString()}`),
+    h("p", { class: "muted sm" }, n.label + "."),
+    h("div", { class: "row" }, h("button", { class: "btn sm", onclick: () => canHelpDialog(n) }, icon("send"), "I can help"), h("button", { class: "btn quiet sm", onclick: () => reportDialog(`need:${n.id}`, n.title) }, "Report")));
+  const list = h("div", { class: "stack" }, h("h2", {}, "Needs board"), h("p", { class: "muted" }, "Needs that other members have published, newest first. Each is declared by the person who posted it and is not verified. Offering help asks for an introduction; they decide whether to accept, and no contact details are shared before they do."),
+    r.needs.length ? r.needs.map(card) : h("div", { class: "card" }, h("p", { class: "muted" }, r.total === 0 && !boardState.q && !boardState.tag && !boardState.budgetMax ? "No needs have been published by other members yet. When they are, they appear here. You can publish your own under My needs." : "No needs match those filters.")),
+    h("div", { class: "row" }, boardState.offset > 0 ? h("button", { class: "btn quiet sm", onclick: () => { boardState.offset = Math.max(0, boardState.offset - 20); render(); } }, "Newer") : null, r.hasMore ? h("button", { class: "btn quiet sm", onclick: () => { boardState.offset += 20; render(); } }, "Older") : null, h("span", { class: "muted sm" }, `${r.total} need${r.total === 1 ? "" : "s"}`)));
+  return h("div", { class: "two" }, list, h("aside", { class: "rail" }, filters));
+}
+function canHelpDialog(n) {
+  overlay("modal", (close) => {
+    const purpose = h("textarea", { class: "t", placeholder: "How can you help, and what have you done that is relevant? (at least 20 characters)" });
+    const count = h("span", { class: "muted sm" }, "0 / 1000"); purpose.addEventListener("input", () => { count.textContent = `${purpose.value.length} / 1000`; });
+    const prof = h("input", { type: "checkbox", checked: true }), email = h("input", { type: "checkbox" }), err = h("p", { class: "err" });
+    const sw = (inp, title, sub) => h("label", { class: "sw" }, inp, h("div", {}, h("div", {}, title), h("div", { class: "muted sm" }, sub)));
+    const send = h("button", { class: "btn", onclick: async () => {
+      send.disabled = true;
+      try { await op("intro.request", { toNeedId: n.id, purpose: purpose.value, sharedFields: [email.checked && "email", prof.checked && "profile"].filter(Boolean), idempotencyKey: `ui-${crypto.randomUUID()}` }); close(); toast("Request sent. You'll see their answer under Introductions."); }
+      catch (e) { err.textContent = e.code === "cannot_send" ? "This request can't be sent right now." : e.message; send.disabled = false; } } }, icon("send"), "Send request");
+    return h("div", {}, h("h2", {}, `Offer help with “${n.title}”`), h("p", { class: "muted sm" }, "They will see your message and decide whether to accept. No contact details are released unless they do. You need a published profile or need of your own first, so they can see who you are."),
+      h("label", { class: "f" }, "Your message"), purpose, count, h("label", { class: "f" }, "If they accept, share with them"), sw(prof, "My profile page", "So they can see who you are"), sw(email, "My email address", "Leave off to keep talking inside Connect first"), err,
+      h("div", { class: "row" }, send, h("button", { class: "btn quiet", onclick: close }, "Cancel")));
+  });
+}
 function introDialog(it) {
   overlay("modal", (close) => {
     const purpose = h("textarea", { class: "t", placeholder: "Why are you reaching out, and what would you like to do together? (at least 20 characters)" });
@@ -484,12 +520,12 @@ async function introsView({ intros: d }) {
 }
 
 // ---------- agents ----------
-const SCOPES = { "profile.read": ["Read my profile and introductions", ""], "profile.write": ["Edit my profile, capabilities and evidence", ""], "private.read": ["Read my PRIVATE fields", "sensitive"], "need.read": ["Read my needs", ""], "need.write": ["Edit my needs", ""], "search.run": ["Run searches and follow-ups", ""], "intro.request": ["Request introductions for me", "uses my daily quota"], "intro.respond": ["Accept or decline requests sent to me", "sensitive"], "history.read": ["Read my action history", ""] };
-const SCOPE_PLAIN = { "profile.read": "see your profile", "profile.write": "edit your profile drafts", "private.read": "see your private details", "need.read": "see your needs", "need.write": "draft needs for you", "search.run": "search and compare for you", "intro.request": "ask for introductions for you", "intro.respond": "answer introduction requests for you", "second_opinion": "ask E3D Pilot for a second opinion using your Pilot credits", "history.read": "read your action history" };
+const SCOPES = { "profile.read": ["Read my profile and introductions", ""], "profile.write": ["Edit my profile, capabilities and evidence", ""], "private.read": ["Read my PRIVATE fields", "sensitive"], "need.read": ["Read my needs", ""], "board.read": ["Browse the needs board", ""], "need.write": ["Edit my needs", ""], "search.run": ["Run searches and follow-ups", ""], "intro.request": ["Request introductions for me", "uses my daily quota"], "intro.respond": ["Accept or decline requests sent to me", "sensitive"], "second_opinion": ["Ask Pilot for a second opinion", "spends my Pilot credits"], "history.read": ["Read my action history", ""] };
+const SCOPE_PLAIN = { "profile.read": "see your profile", "profile.write": "edit your profile drafts", "private.read": "see your private details", "need.read": "see your needs", "need.write": "draft needs for you", "search.run": "search and compare for you", "board.read": "browse the needs board", "intro.request": "ask for introductions for you", "intro.respond": "answer introduction requests for you", "second_opinion": "ask E3D Pilot for a second opinion using your Pilot credits", "history.read": "read your action history" };
 const summarize = (scopes) => `Can ${scopes.map((s) => SCOPE_PLAIN[s] || s).join(", ") || "do nothing yet"}. Cannot publish anything, change your settings, or share contact details.`;
 async function agentsView() {
   const { delegates } = await op("delegate.list"); const out = h("div", {});
-  const boxes = Object.entries(SCOPES).map(([k, [t, tag]]) => h("label", { class: "sw" }, h("input", { type: "checkbox", value: k, checked: ["profile.read", "need.read", "search.run"].includes(k) }), h("div", {}, h("div", {}, t, " ", tag ? chip(tag, "warn") : null), h("div", { class: "muted sm mono" }, k))));
+  const boxes = Object.entries(SCOPES).map(([k, [t, tag]]) => h("label", { class: "sw" }, h("input", { type: "checkbox", value: k, checked: ["profile.read", "need.read", "search.run", "board.read"].includes(k) }), h("div", {}, h("div", {}, t, " ", tag ? chip(tag, "warn") : null), h("div", { class: "muted sm mono" }, k))));
   const name = h("input", { class: "t", placeholder: "e.g. my-claude" });
   const create = h("button", { class: "btn", onclick: async () => {
     try { const r = await op("delegate.create", { name: name.value, scopes: boxes.map((b) => b.querySelector("input")).filter((i) => i.checked).map((i) => i.value) });

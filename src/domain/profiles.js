@@ -93,6 +93,11 @@ function createProfiles({ db, clock }) {
     const lens = { display_name: 120, headline: 200, summary: 4000, location: 120, private_qualification: 4000 };
     const clipped = upd.map(([k, v]) => [k, clip(v, lens[k]) || (k === "display_name" ? existing.display_name : null)]);
     db.prepare(`UPDATE profiles SET ${clipped.map(([k]) => `${k} = ?`).join(", ")}, revision = revision + 1, updated_at = ? WHERE id = ?`).run(...clipped.map(([, v]) => v), now(), existing.id);
+    if (/^member-[0-9a-f]{8}$/.test(existing.slug) && !existing.published && input.displayName) { // placeholder from "I can help": give it a real slug
+      const base = slugify(clip(input.displayName, 120)); let slug = base, n = 1;
+      while (db.prepare("SELECT 1 FROM profiles WHERE slug = ? AND id != ?").get(slug, existing.id)) slug = `${base}-${++n}`;
+      db.prepare("UPDATE profiles SET slug = ? WHERE id = ?").run(slug, existing.id);
+    }
     void sets;
     const row = db.prepare("SELECT slug, revision, published FROM profiles WHERE id = ?").get(existing.id);
     return { profileId: existing.id, slug: row.slug, revision: row.revision, published: !!row.published };
@@ -259,6 +264,36 @@ function createProfiles({ db, clock }) {
   }
   const needView = (n, own) => ({ id: n.id, title: n.title, description: n.description, tags: parse(n.tags), budgetMaxUsd: n.budget_max_usd, neededBy: n.needed_by, status: n.status, revision: n.revision, synthetic: !!n.synthetic, ...(own ? { isOwner: true } : {}) });
   function listNeeds(p) { return db.prepare("SELECT * FROM needs WHERE owner_account_id = ? ORDER BY created_at, id").all(p.accountId).map((n) => needView(n, true)); }
+  // A person profile row for an account, created UNPUBLISHED and invisible if missing. "I can help" on a need needs a profile row to
+  // hang the request on; the placeholder never appears anywhere and is renamed (and re-slugged) when the member creates their profile.
+  function ensureOwnerPerson(accountId) {
+    const ex = db.prepare("SELECT * FROM profiles WHERE account_id = ? AND kind = 'person'").get(accountId);
+    if (ex) return ex;
+    const id = newId("pf"), a = acct(accountId), slug = `member-${crypto.randomBytes(4).toString("hex")}`;
+    db.prepare("INSERT INTO profiles (id, kind, account_id, org_id, slug, display_name, synthetic, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)")
+      .run(id, "person", accountId, null, slug, "A Connect member", a.synthetic, now(), now());
+    return db.prepare("SELECT * FROM profiles WHERE id = ?").get(id);
+  }
+  // Read-only board of OTHER members' published needs: same visibility rules as viewNeed, newest first, plain filters, no ranking.
+  function listBoard(viewer, { q, tag, budgetMax, limit = 20, offset = 0 } = {}) {
+    const lim = Math.min(Math.max(parseInt(limit, 10) || 20, 1), 50), off = Math.max(parseInt(offset, 10) || 0, 0);
+    const terms = String(q || "").toLowerCase().split(/\s+/).filter((w) => w.length >= 2).slice(0, 6), want = String(tag || "").toLowerCase().trim();
+    const cap = budgetMax != null && budgetMax !== "" && Number.isFinite(Number(budgetMax)) ? Number(budgetMax) : null;
+    const rows = db.prepare("SELECT * FROM needs WHERE status = 'published' AND synthetic = ? ORDER BY created_at DESC, id").all(viewer.synthetic ? 1 : 0);
+    const out = [];
+    for (const n of rows) {
+      let v; try { v = viewNeed(viewer, n.id); } catch { continue; }
+      if (v.isOwner) continue;
+      if (want && !v.tags.some((t) => String(t).toLowerCase() === want)) continue;
+      if (cap != null && v.budgetMaxUsd != null && v.budgetMaxUsd > cap) continue;
+      if (terms.length) { const hay = `${v.title} ${v.description || ""} ${v.tags.join(" ")}`.toLowerCase(); if (!terms.every((w) => hay.includes(w))) continue; }
+      const pp = db.prepare("SELECT * FROM profiles WHERE account_id = ? AND kind = 'person'").get(n.owner_account_id);
+      const ownerName = pp && pp.published && visibleProfileRow(viewer, pp) ? pp.display_name : "A Connect member";
+      out.push({ id: v.id, title: v.title, description: v.description, tags: v.tags, budgetMaxUsd: v.budgetMaxUsd, neededBy: v.neededBy, postedAt: n.created_at, postedBy: ownerName, ownerProfileSlug: pp && pp.published && visibleProfileRow(viewer, pp) ? pp.slug : null, label: "Declared by the poster; not verified" });
+    }
+    const tags = [...new Set(out.flatMap((x) => x.tags.map((t) => String(t).toLowerCase())))].sort().slice(0, 40);
+    return { needs: out.slice(off, off + lim), total: out.length, offset: off, limit: lim, hasMore: off + lim < out.length, tags };
+  }
   function viewNeed(viewer, needId) {
     const n = db.prepare("SELECT * FROM needs WHERE id = ?").get(needId);
     if (!n) throw E.notFound("need not found");
@@ -276,6 +311,6 @@ function createProfiles({ db, clock }) {
   }
 
   return { createOrg, inviteToOrg, acceptOrgInvite, listOrgs, orgRole, upsertProfile, createAgentProfile, profileForEdit, setPublished, addCapability, removeCapability, addEvidence, viewProfile, myProfiles, visibleProfileRow, ownerAccountIds, isOwnerOf, blocked,
-    upsertNeed, setNeedStatus, listNeeds, viewNeed, publicView, acct, parse };
+    upsertNeed, setNeedStatus, listNeeds, viewNeed, listBoard, ensureOwnerPerson, publicView, acct, parse };
 }
 module.exports = { createProfiles, tagsOf, parse };

@@ -133,3 +133,5 @@ pre.code{background:var(--surface-2);border:1px solid var(--border);border-radiu
 .linklike{background:none;border:0;padding:0;color:var(--accent,#0a66c2);text-decoration:underline;cursor:pointer;font:inherit}
 .login .l a{color:#cfe0ff}
 .preview-text{white-space:pre-wrap;max-height:240px;overflow:auto;background:var(--surface-2);padding:10px;border-radius:8px}.pre-wrap{white-space:pre-wrap}
+
+.tagrow{display:flex;flex-wrap:wrap;gap:6px}.chip.pick{cursor:pointer;border:1px solid var(--border);background:var(--surface);font:inherit;font-size:12px}.chip.pick.on{background:var(--accent-strong);color:var(--on-accent);border-color:var(--accent-strong)}
