@@ -21,20 +21,29 @@ function createIntros({ db, clock, profiles, limiter, mailer, secret, baseUrl })
     return pf ? pf.display_name : acct(accountId).display_name || "A Connect member";
   };
 
-  function request(p, { toRef, purpose, sharedFields = [], sessionId, needId }) {
-    const m = /^profile:([A-Za-z0-9_]+)$/.exec(String(toRef || ""));
-    if (!m) throw E.invalid("toRef must be profile:<id>");
+  function request(p, { toRef, toNeedId, purpose, sharedFields = [], sessionId, needId }) {
     const me = acct(p.accountId);
-    const viewer = { accountId: p.accountId, synthetic: me.synthetic, canPrivate: false };
-    const pf = db.prepare("SELECT * FROM profiles WHERE id = ?").get(m[1]);
+    // Two ways to ask: to a published profile (toRef), or "I can help" on a published need (toNeedId, reaches the need's owner).
+    let pf, recipients, recipient, targetNeed = null, viewer;
+    if (toNeedId) {
+      targetNeed = db.prepare("SELECT * FROM needs WHERE id = ?").get(String(toNeedId));
+      // Missing, unpublished, closed, other-class (synthetic/real), your own, or from someone who blocked you: one uniform answer.
+      if (!targetNeed || targetNeed.status !== "published" || !!targetNeed.synthetic !== !!me.synthetic || targetNeed.owner_account_id === p.accountId || profiles.blocked(targetNeed.owner_account_id, p.accountId)) throw E.notFound("need not found");
+      recipient = targetNeed.owner_account_id; recipients = [recipient]; pf = profiles.ensureOwnerPerson(recipient);
+    } else {
+    const m = /^profile:([A-Za-z0-9_]+)$/.exec(String(toRef || ""));
+    if (!m) throw E.invalid("toRef must be profile:<id> (or give toNeedId)");
+    viewer = { accountId: p.accountId, synthetic: me.synthetic, canPrivate: false };
+    pf = db.prepare("SELECT * FROM profiles WHERE id = ?").get(m[1]);
     const visible = profiles.visibleProfileRow(viewer, pf);
     // Missing, unpublished, hidden, other-class (synthetic/real), or a researched (non-member) organization: one uniform answer.
     const org = pf && pf.org_id ? db.prepare("SELECT kind FROM organizations WHERE id = ?").get(pf.org_id) : null;
     if (!visible || !pf.published || (org && org.kind !== "registered")) throw E.notFound("profile not found");
-    const recipients = profiles.ownerAccountIds(pf);
-    const recipient = recipients[0];
+    recipients = profiles.ownerAccountIds(pf);
+    recipient = recipients[0];
     if (!recipient) throw E.notFound("profile not found");
     if (recipient === p.accountId || recipients.includes(p.accountId)) throw E.invalid("you cannot request an introduction to yourself");
+    }
 
     // Requester context: they must have published something for the recipient to evaluate.
     const myPublishedProfile = db.prepare("SELECT 1 FROM profiles WHERE account_id = ? AND published = 1 AND kind = 'person'").get(p.accountId);
@@ -63,12 +72,12 @@ function createIntros({ db, clock, profiles, limiter, mailer, secret, baseUrl })
 
     const id = newId("ir");
     db.prepare(`INSERT INTO intro_requests (id, requester_account_id, requested_by_delegate, to_profile_id, recipient_account_id, session_id, need_id, purpose, shared_fields, status, created_at)
-                VALUES (?,?,?,?,?,?,?,?,?,'pending',?)`).run(id, p.accountId, p.delegateId || null, pf.id, recipient, sessionId || null, needId || null, text, JSON.stringify(fields), now());
+                VALUES (?,?,?,?,?,?,?,?,?,'pending',?)`).run(id, p.accountId, p.delegateId || null, pf.id, recipient, sessionId || null, (targetNeed ? targetNeed.id : needId) || null, text, JSON.stringify(fields), now());
     const decline = buildToken(secret, id);
     const rcpt = acct(recipient);
     // Notice contains the purpose and which fields WOULD be shared; never the requester's contact details.
     mailer.send({ to: rcpt.email, kind: "intro_request", subject: "Someone would like an introduction on E3D-Connect",
-      text: `${displayOf(p.accountId)}${p.actor === "agent" ? ` (through their connected assistant “${p.delegateName}”, acting for them)` : ""} asks for an introduction${pf.kind === "agent" ? ` to your AI agent listing “${pf.display_name}” (you are its sponsor and answer for it)` : ""}: “${text}”\nIf you accept they would share: ${fields.join(", ") || "nothing beyond this message"}.\nReview: ${baseUrl}/#/introductions\nNo contact details are released unless you accept. Decline without logging in: ${baseUrl}/api/intro/decline?request=${id}&t=${decline}`, meta: { requestId: id } }).catch(() => {});
+      text: `${displayOf(p.accountId)}${p.actor === "agent" ? ` (through their connected assistant “${p.delegateName}”, acting for them)` : ""} asks for an introduction${targetNeed ? ` about your published need “${String(targetNeed.title).slice(0, 120)}” (they say they can help)` : ""}${pf.kind === "agent" ? ` to your AI agent listing “${pf.display_name}” (you are its sponsor and answer for it)` : ""}: “${text}”\nIf you accept they would share: ${fields.join(", ") || "nothing beyond this message"}.\nReview: ${baseUrl}/#/introductions\nNo contact details are released unless you accept. Decline without logging in: ${baseUrl}/api/intro/decline?request=${id}&t=${decline}`, meta: { requestId: id } }).catch(() => {});
     return { requestId: id, status: "pending", requestedBy: p.actor === "agent" ? { agent: p.delegateName, onBehalfOf: p.accountId } : { human: p.accountId } };
   }
 
@@ -79,6 +88,7 @@ function createIntros({ db, clock, profiles, limiter, mailer, secret, baseUrl })
   const view = (r, side) => {
     const base = { id: r.id, status: r.status, purpose: r.purpose, sharedFields: parse(r.shared_fields), createdAt: r.created_at, respondedAt: r.responded_at, declineReason: side === "requester" ? undefined : r.decline_reason,
       requestedByAgent: r.requested_by_delegate ? true : false,
+      ...(() => { const n = r.need_id && db.prepare("SELECT id, title FROM needs WHERE id = ? AND owner_account_id = ?").get(r.need_id, r.recipient_account_id); return n ? { aboutNeed: { id: n.id, title: n.title } } : {}; })(),
       ...(r.requested_by_delegate ? { requestedByAgentName: (db.prepare("SELECT name FROM agent_delegates WHERE id = ?").get(r.requested_by_delegate) || {}).name || "connected assistant" } : {}) };
     const tp = db.prepare("SELECT kind, display_name FROM profiles WHERE id = ?").get(r.to_profile_id);
     const forAgent = tp && tp.kind === "agent" ? { forAgentProfile: tp.display_name } : {}; // the sponsor decides for their agent's listing

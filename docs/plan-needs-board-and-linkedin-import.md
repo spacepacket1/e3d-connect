@@ -1,6 +1,6 @@
 # Plan: needs board and LinkedIn import
 
-Status: proposal for review. Nothing here is built. Written 2026-12-13.
+Status: needs board v1 (members-only, "I can help", MCP browse tool) built on branch feat/needs-board; public need pages and the LinkedIn import are not built. Written 2026-12-13.
 
 ## Why these two
 

@@ -10,7 +10,7 @@ const show = (...kids) => { box.replaceChildren(...kids.flat(Infinity)); };
   const r = await fetch("/api/oauth/client?client_id=" + encodeURIComponent(q.client_id || "")).then((x) => x.json());
   if (!r.ok) return show(el("h2", {}, "Cannot connect"), el("p", {}, "Unknown app."));
   const want = new Set(String(q.scope || "").split(/[\s,]+/).filter(Boolean));
-  const defaults = want.size ? new Set([...want].filter((s) => s !== "private.read" && s !== "second_opinion")) : new Set(["profile.read", "need.read", "search.run"]); // private details are never pre-checked
+  const defaults = want.size ? new Set([...want].filter((s) => s !== "private.read" && s !== "second_opinion")) : new Set(["profile.read", "need.read", "search.run", "board.read"]); // private details are never pre-checked
   const boxes = Object.entries(r.scopes).map(([name, desc]) => { const cb = el("input", { type: "checkbox", id: "s_" + name }); cb.checked = defaults.has(name); return { name, cb, row: el("label", { class: "item", for: "s_" + name }, cb, " ", el("strong", {}, name), " ", el("span", { class: "muted sm" }, desc)) }; });
   const msg = el("p", { class: "err" });
   const finish = async (deny) => {
