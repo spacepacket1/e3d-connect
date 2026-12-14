@@ -7,6 +7,7 @@
 //   CONNECT_TOKEN=...    delegate token of member A (the "buyer"), all scopes you want tested
 //   CONNECT_TOKEN_B=...  delegate token of member B (the "provider"), needs intro.respond
 //   CONNECT_URL=...      default https://connect.e3d.ai/mcp
+//   CONNECT_EXTRA_QUERIES="q1;q2"  extra searches (same session) to shortlist more providers, e.g. "debate"
 //   CONNECT_SECOND_OPINION=1   also run the second-opinion tools (SPENDS member A's own Pilot credits, up to the quote)
 //
 // Prerequisites (human-only steps, done in the web UI first):
@@ -75,7 +76,17 @@ const skip = (n, why) => note(n, "SKIP", why);
     shown.sort((x, y) => (y === `profile:${idB}`) - (x === `profile:${idB}`));
     if (!shown.length) note("connect_select_result", "FAIL", "the search showed no results, so there is nothing to shortlist (is B's capability searchable?)");
     else { await call(A, "connect_select_result", { sessionId: sid, ref: shown[0], selected: true }); for (const r of shown.slice(1, 3)) { try { await A.callTool({ name: "connect_select_result", arguments: { sessionId: sid, ref: r, selected: true } }); } catch (e) {} } }
-    shortlisted = shown.slice(0, 3).length;
+    shortlisted = Math.min(shown.length, 3);
+    // Matching is keyword based and a query often surfaces one provider. To reach the 2 shortlisted providers a second
+    // opinion needs, run extra searches in the same session (CONNECT_EXTRA_QUERIES, ";"-separated) and shortlist what each shows.
+    for (const q of (process.env.CONNECT_EXTRA_QUERIES || "").split(";").map((x) => x.trim()).filter(Boolean)) {
+      if (shortlisted >= 4) break;
+      try {
+        const r = parse(await A.callTool({ name: "connect_search_prompt", arguments: { sessionId: sid, prompt: q } }));
+        const more = ((r.response.blocks || []).find((b) => b.type === "results") || { items: [] }).items.map((i) => i.ref).filter((x) => x !== `profile:${idA}` && !shown.includes(x));
+        for (const ref of more.slice(0, 4 - shortlisted)) { const sel = await A.callTool({ name: "connect_select_result", arguments: { sessionId: sid, ref, selected: true } }); if (!sel.isError) { shortlisted++; shown.push(ref); console.log(`     shortlisted ${ref} via extra query`); } }
+      } catch (e) { console.log("     extra query failed:", String(e.message).slice(0, 100)); }
+    }
   } else for (const n of ["connect_search_prompt", "connect_get_search", "connect_select_result"]) skip(n, "no search session");
 
   if (!SO) { skip("connect_second_opinion_quote", "set CONNECT_SECOND_OPINION=1 to test (spends A's Pilot credits)"); skip("connect_second_opinion_run", "set CONNECT_SECOND_OPINION=1"); }
