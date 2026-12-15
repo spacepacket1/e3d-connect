@@ -8,8 +8,12 @@ const str = { type: "string" }, num = { type: "number" }, bool = { type: "boolea
 const arr = (t) => ({ type: "array", items: t });
 const obj = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
 
+const maskEmail = (e) => { const m = /^([^@]{1,})@(.+)$/.exec(String(e || "")); return m ? `${m[1][0]}***@${m[2]}` : null; };
+
 const TOOLS = [
-  { name: "connect_whoami", op: "account.me", d: "Who am I acting as: the accountable owner, this delegate and its scopes.", s: obj({}), ro: true },
+  { name: "connect_whoami", op: "account.me", d: "Who am I acting as: the accountable owner (email partly masked), this delegate and its scopes.", s: obj({}), ro: true,
+    // Only what the question needs: no internal account id and no flags. The email is masked (j***@example.com).
+    shape: (r) => ({ owner: maskEmail(r.email), actor: r.actor, delegate: r.delegate, scopes: r.scopes }) },
   { name: "connect_my_profiles", op: "profile.mine", d: "The owner's profile(s) and organizations (private fields only with the private.read scope).", s: obj({}), ro: true },
   { name: "connect_view_profile", op: "profile.view", d: "View a profile the owner is allowed to see (published public fields, or own).", s: obj({ profileId: str }, ["profileId"]), ro: true },
   { name: "connect_upsert_profile", op: "profile.upsert", d: "Create/update the owner's profile draft, or (with profileId) a sponsored agent profile the owner created. Publishing is human-only; creating an agent listing is human-only (the sponsor attests accountability).", s: obj({ profileId: str, operator: str, autonomy: { type: "string", enum: ["human_reviewed", "supervised", "autonomous"] }, displayName: str, headline: str, summary: str, location: str, orgId: str }) },
@@ -32,7 +36,7 @@ const TOOLS = [
 ];
 
 // Directory review wants a human-readable title and accurate hints on every tool.
-//  destructive: can overwrite or cancel existing data; idempotent: repeating the same call changes nothing more;
+//  destructive: can overwrite or cancel existing data, or cause an irreversible effect (an email already sent to a third party, credits already spent); idempotent: repeating the same call changes nothing more;
 //  external: reaches outside this server (emails a third party, or calls E3D Pilot and spends the owner's credits).
 const META = {
   connect_whoami: { title: "Who am I acting as" },
@@ -49,8 +53,8 @@ const META = {
   connect_get_search: { title: "Get a search session" },
   connect_select_result: { title: "Shortlist a result", idempotent: true },
   connect_second_opinion_quote: { title: "Price a second opinion", external: true },
-  connect_second_opinion_run: { title: "Run a second opinion (spends credits)", external: true },
-  connect_request_introduction: { title: "Request an introduction", external: true },
+  connect_second_opinion_run: { title: "Run a second opinion (spends credits)", destructive: true, external: true },
+  connect_request_introduction: { title: "Request an introduction", destructive: true, external: true },
   connect_list_introductions: { title: "List introductions" },
   connect_respond_introduction: { title: "Respond to an introduction request", destructive: true, external: true },
   connect_withdraw_introduction: { title: "Withdraw an introduction request", destructive: true, idempotent: true },
