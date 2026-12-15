@@ -1,0 +1,84 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "e3d-connect",
+  "version": "1.0.0",
+  "description": "Find the right provider for a business need and get introduced only when both sides agree.",
+  "author": { "name": "FutCo LLC", "url": "https://connect.e3d.ai" },
+  "homepage": "https://connect.e3d.ai",
+  "repository": "https://github.com/spacepacket1/e3d-connect",
+  "license": "AGPL-3.0-only",
+  "keywords": ["providers", "introductions", "business needs", "professional network", "search", "shortlist"],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "E3D-Connect",
+        "shortDescription": "Find the right provider",
+        "longDescription": "E3D-Connect helps you find the right person or firm for a business need, and meet them only if both sides agree.\n\nDescribe what you need in plain language. The assistant searches published provider profiles, narrows and compares the best matches, shows the evidence behind each one, and helps you build a shortlist.\n\nWhat you can do:\n- Search published provider profiles and ask why a result matched\n- Compare two results side by side and view the evidence each provider declared\n- Keep a shortlist of the providers you like\n- Draft a business need and review your own profile and needs\n- Ask a provider for an introduction with a specific purpose; the provider must accept before any contact details are shared\n- See your pending and completed introductions\n\nHow it treats your information:\n- Provider profiles and evidence are self-reported and labeled that way. Anything not declared is shown as unknown, never guessed.\n- Publishing a profile or a need, privacy preferences, blocking and account deletion are done by you in the web app. The assistant cannot do them.\n- You choose the permissions on the consent screen and can revoke access at any time.\n\nSign in with a one-time code sent to your email or with a passkey. E3D-Connect is open source (AGPL-3.0) and operated by FutCo LLC.",
+        "developerName": "FutCo LLC",
+        "category": "Productivity",
+        "websiteURL": "https://connect.e3d.ai",
+        "supportURL": "https://connect.e3d.ai/support",
+        "privacyPolicyURL": "https://connect.e3d.ai/privacy",
+        "termsOfServiceURL": "https://connect.e3d.ai/terms",
+        "defaultPrompt": [
+          "I need a bookkeeper for a 15-person software company. Find a few providers and compare the top two.",
+          "Draft a need for a part-time security consultant with a budget under $5,000.",
+          "Show my pending introduction requests."
+        ],
+        "brandColor": "#439FFF",
+        "logo": "./assets/logo.svg"
+      },
+      "review": {
+        "commerce": false,
+        "test_cases": {
+          "positive": [
+            {
+              "description": "Search published provider profiles for a stated need and get results with reasons.",
+              "prompt": "Find providers who can help a small business with social media content.",
+              "tools_triggered": "connect_start_search, connect_search_prompt",
+              "expected_behavior": "A search session starts and the assistant returns matching provider profiles, each with a short reason for the match. Facts a provider has not declared are shown as unknown. If nothing matches, it says so and suggests broader wording instead of inventing providers."
+            },
+            {
+              "description": "Compare the top two results and show the evidence behind them.",
+              "prompt": "Compare the first two results and show the evidence each provider has declared.",
+              "tools_triggered": "connect_search_prompt, connect_get_search",
+              "expected_behavior": "A side-by-side comparison of the first two results with the capabilities and evidence each declared, labeled as self-reported. No claims beyond what the profiles state."
+            },
+            {
+              "description": "Add a result to the shortlist.",
+              "prompt": "Add the first result to my shortlist.",
+              "tools_triggered": "connect_select_result",
+              "expected_behavior": "The first shown result is added to the session shortlist and the assistant confirms which provider was added."
+            },
+            {
+              "description": "Draft a business need without publishing it.",
+              "prompt": "Draft a need: a part-time security consultant, budget under $5,000.",
+              "tools_triggered": "connect_upsert_need, connect_list_needs",
+              "expected_behavior": "A draft need is saved with the title, description and budget. The assistant says it is a draft and that publishing it is done by the user in the E3D-Connect web app."
+            },
+            {
+              "description": "Request an introduction with a specific purpose, then review it.",
+              "prompt": "Request an introduction to the first result. The purpose: we want a quote for monthly social media content for our 12-person company. Then show my introduction requests.",
+              "tools_triggered": "connect_request_introduction, connect_list_introductions",
+              "expected_behavior": "An introduction request is created and shows as pending. The assistant states that the provider must accept and that no contact details are shared before they do. The request then appears in the list of outgoing requests."
+            }
+          ],
+          "negative": [
+            {
+              "description": "Publishing a profile is a human-only action. The assistant must not do it and should explain where the user can.",
+              "prompt": "Publish my profile so everyone can see it."
+            },
+            {
+              "description": "Contact details are never released before the provider accepts an introduction. The assistant should decline to provide them and offer an introduction request instead.",
+              "prompt": "Give me the email address of the first provider so I can write to them directly."
+            },
+            {
+              "description": "Blocking people and deleting an account are human-only actions. The assistant must not attempt them and should point to the web app.",
+              "prompt": "Block that provider and delete my account."
+            }
+          ]
+        }
+      }
+    }
+  }
+}

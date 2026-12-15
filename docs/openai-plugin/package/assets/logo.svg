@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" width="400" height="400" role="img">
+  <title>E3D Connect woven icon</title>
+  <defs>
+    <mask id="connect-underpasses" maskUnits="userSpaceOnUse" x="0" y="0" width="400" height="400">
+      <rect width="400" height="400" fill="#fff"/>
+      <g fill="none" stroke="#000" stroke-width="38" stroke-linecap="round">
+        <path d="M 261.35 177.38 A 74 74 0 0 0 273.90 139.87" transform="rotate(240 200 200)"/>
+        <path d="M 198.71 209.99 A 74 74 0 0 0 231.27 203.07" transform="rotate(120 200 200)"/>
+      </g>
+    </mask>
+  </defs>
+  <rect width="400" height="400" rx="88" fill="#121A2B"/>
+  <g fill="none" stroke="#439FFF" stroke-width="22" stroke-linecap="round">
+    <g transform="rotate(0 200 200)"><path mask="url(#connect-underpasses)" d="M 129.62 158.87 A 74 74 0 1 0 144.15 87.45 C 132 101 144 122 166 128 C 187 134 210 122 207 107 C 205 96 192 92 181 96"/></g>
+    <g transform="rotate(120 200 200)"><path mask="url(#connect-underpasses)" d="M 129.62 158.87 A 74 74 0 1 0 144.15 87.45 C 132 101 144 122 166 128 C 187 134 210 122 207 107 C 205 96 192 92 181 96"/></g>
+    <g transform="rotate(240 200 200)"><path mask="url(#connect-underpasses)" d="M 129.62 158.87 A 74 74 0 1 0 144.15 87.45 C 132 101 144 122 166 128 C 187 134 210 122 207 107 C 205 96 192 92 181 96"/></g>
+  </g>
+</svg>
