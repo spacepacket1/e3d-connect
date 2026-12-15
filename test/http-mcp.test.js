@@ -117,4 +117,24 @@ test("every MCP tool has a title and accurate annotations (directory review)", (
   assert.deepEqual(Object.keys(META).sort(), TOOLS.map((t) => t.name).sort(), "META and TOOLS must list the same tools");
   assert.equal(annotationsFor(TOOLS.find((t) => t.name === "connect_second_opinion_run")).openWorldHint, true);
   assert.equal(annotationsFor(TOOLS.find((t) => t.name === "connect_withdraw_introduction")).destructiveHint, true);
+  // irreversible effects on third parties or on money count as destructive even though nothing is overwritten
+  for (const n of ["connect_request_introduction", "connect_respond_introduction", "connect_second_opinion_run"]) {
+    const a = annotationsFor(TOOLS.find((t) => t.name === n));
+    assert.equal(a.destructiveHint, true, `${n} sends an email or spends credits`); assert.equal(a.openWorldHint, true, n); assert.equal(a.readOnlyHint, false, n);
+  }
+});
+
+test("connect_whoami returns only what the question needs: no internal account id, masked email", async () => {
+  const t = await boot();
+  try {
+    const human = await t.login("harbor.synthetic@example.invalid");
+    const dg = (await t.call(human, "/api/op/delegate.create", { name: "claude-agent", scopes: ["profile.read"] })).json.result;
+    const agent = await t.mcp(dg.token);
+    const me = parse(await agent.callTool({ name: "connect_whoami", arguments: {} }));
+    assert.deepEqual(Object.keys(me).sort(), ["actor", "delegate", "owner", "scopes"]);
+    assert.equal(me.owner, "h***@example.invalid"); assert.equal(me.actor, "agent"); assert.equal(me.delegate, "claude-agent"); assert.deepEqual(me.scopes, ["profile.read"]);
+    assert.ok(!JSON.stringify(me).includes("harbor.synthetic") && !/\bcn_[0-9a-f]+/.test(JSON.stringify(me)), "no full email or account id");
+    // the browser API is unchanged (the UI needs the full record)
+    const ui = (await t.call(human, "/api/op/account.me")).json.result; assert.ok(ui.accountId && ui.email);
+  } finally { t.close(); }
 });

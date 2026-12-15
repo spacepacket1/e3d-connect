@@ -29,7 +29,8 @@ function buildServer(domain, principal) {
       if (!t) throw new DomainError("not_found", `unknown tool '${req.params.name}'`, { status: 404 });
       // The principal never comes from arguments. execute() re-validates the delegate against the database on every call.
       const result = await domain.executeAsync(principal, t.op, req.params.arguments || {});
-      return { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: { result } };
+      const out = t.shape ? t.shape(result) : result;
+      return { content: [{ type: "text", text: JSON.stringify(out) }], structuredContent: { result: out } };
     } catch (e) {
       const err = e instanceof DomainError ? e.toJSON() : { code: "internal", message: "internal error", retryable: false };
       return { isError: true, content: [{ type: "text", text: `${err.code}: ${err.message}` }], structuredContent: { error: err } };
