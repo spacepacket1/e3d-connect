@@ -27,3 +27,15 @@ test("SES signature is deterministic and env selection needs both keys", () => {
   assert.throws(() => sesFromEnv({ CONNECT_SES_ACCESS_KEY_ID: "x", CONNECT_SES_SECRET_ACCESS_KEY: "y" }), /CONNECT_MAIL_FROM is required/); // no silent default sender
   assert.equal(sesFromEnv({ CONNECT_SES_ACCESS_KEY_ID: "x", CONNECT_SES_SECRET_ACCESS_KEY: "y", CONNECT_MAIL_FROM: "Example <a@example.com>" }).name, "ses");
 });
+
+test("SES: only the unsubscribe headers pass through, one line each", async () => {
+  let sent;
+  const m = createSesMailer({ region: "r", accessKeyId: "a", secretAccessKey: "b", from: "f@e3d.ai", fetchFn: async (_u, o) => { sent = JSON.parse(o.body); return { ok: true, json: async () => ({ MessageId: "x" }) }; } });
+  await m.send({ to: "a@example.com", subject: "s", text: "t", headers: { "List-Unsubscribe": "<https://x.example/u?a=1>\r\nBcc: evil@example.com", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click", "X-Other": "no", Bcc: "evil@example.com" } });
+  const h = sent.Content.Simple.Headers;
+  assert.deepEqual(h.map((x) => x.Name), ["List-Unsubscribe", "List-Unsubscribe-Post"]);
+  assert.ok(!h[0].Value.includes("\n") && !h[0].Value.includes("\r"));
+  assert.ok(!JSON.stringify(sent).includes("X-Other"));
+  await m.send({ to: "a@example.com", subject: "s", text: "t" });
+  assert.equal(sent.Content.Simple.Headers, undefined);
+});

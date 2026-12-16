@@ -27,6 +27,7 @@ const { createProfiles } = require("./profiles");
 const { createPhotos } = require("./photos");
 const { createSearch } = require("./search");
 const { createMatches } = require("./matches");
+const { createDigest } = require("./digest");
 const { createIntros } = require("./intros");
 
 const RATE = { inPerMTok: Number(process.env.CONNECT_RATE_IN_USD_PER_MTOK || 0), outPerMTok: Number(process.env.CONNECT_RATE_OUT_USD_PER_MTOK || 0) };
@@ -50,6 +51,7 @@ function createDomain({ pilotClient = createPilotClient(), dbFile = ":memory:", 
   }
   const search = createSearch({ db, clock, profiles, model, limiter, recordUsage });
   const matches = createMatches({ db, clock, profiles, search, limiter });
+  const digest = createDigest({ db, clock, matches, mailer, secret, baseUrl, growth });
   const intros = createIntros({ db, clock, profiles, limiter, mailer, secret, baseUrl });
 
   // ---- delegates --------------------------------------------------------------------------------------------------
@@ -141,6 +143,8 @@ function createDomain({ pilotClient = createPilotClient(), dbFile = ":memory:", 
     "search.start": { scope: "search.run", mutates: true, run: (p, i) => search.startSession(p, i) },
     "search.prompt": { scope: "search.run", mutates: true, run: (p, i, t) => search.runTurn(p, i, t) },
     "search.get": { scope: "search.run", run: (p, i) => search.getSession(p, i) },
+    "digest.get": { humanOnly: true, run: (p) => digest.get(p) },
+    "digest.set": { humanOnly: true, mutates: true, run: (p, i) => digest.set(p, i) },
     "match.list": { scope: "search.run", run: (p, i) => matches.list(p, i) },
     "search.list": { scope: "search.run", run: (p) => ({ sessions: search.listSessions(p) }) },
     "search.select": { scope: "search.run", mutates: true, run: (p, i) => search.setSelected(p, i) },
@@ -312,6 +316,8 @@ function createDomain({ pilotClient = createPilotClient(), dbFile = ":memory:", 
     identityVerifiers: {}, // provider -> proof function; none configured by default
     publicProfile: (slug, opts) => profiles.publicView(slug, opts),
     publicPhoto: (slug, opts) => photos.publicPhoto(slug, opts),
+    runDigest: (o) => digest.run(o),
+    unsubscribeDigest: (accountId, token) => digest.unsubscribe(accountId, token),
     declineByToken: (id, token) => intros.declineByToken(id, token, verifyToken),
     usageSummary: () => db.prepare("SELECT op, actor, platform_model, COUNT(*) n, SUM(input_tokens) in_t, SUM(output_tokens) out_t, SUM(cost_micro) cost_micro, AVG(latency_ms) avg_ms FROM usage_events GROUP BY op, actor, platform_model").all(),
     verifyAuditChain: () => verifyChain(db),

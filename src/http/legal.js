@@ -57,7 +57,7 @@ function privacyPage(c = config()) {
 
 <h2>Service providers we use</h2>
 <ul>
-<li><strong>Amazon Web Services:</strong> hosting in the United States and email delivery (Amazon SES) of sign-in codes and notices.</li>
+<li><strong>Amazon Web Services:</strong> hosting in the United States and email delivery (Amazon SES) of sign-in codes, notices and, only if you turn it on in your settings, a weekly email of possible matches (titles and reasons from declared profile and need text, no contact details, no tracking pixels). Every such email has a one-click unsubscribe link, and the setting is off by default.</li>
 <li><strong>Cloudflare:</strong> DNS${c.turnstile ? ", and the Turnstile bot check on the sign-in page. Cloudflare sees your visit to the check and may set its own cookies or storage while it runs" : ""}.</li>
 ${c.claude ? "<li><strong>Anthropic (Claude):</strong> when you search, the text of your message, the current search criteria and the number of results already shown are sent to Anthropic&rsquo;s API to turn your request into a structured search. If you ask the assistant to draft a need from a sentence, that sentence (and your profile headline, if you are importing one) is sent the same way. Profiles, private notes and contact details are not sent. Anthropic processes this under its own terms and privacy policy.</li>" : "<li>Searches are interpreted on our own server; your messages are not sent to an AI provider.</li>"}
 <li><strong>Let&rsquo;s Encrypt:</strong> issues our TLS certificate (no personal data). <strong>GitHub</strong> hosts our source code (no personal data).</li>

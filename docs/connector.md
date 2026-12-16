@@ -48,3 +48,7 @@ On the profile page a member can pick their own LinkedIn data export. It is pars
 
 ## Draft a need from a sentence (human only)
 `need.draft` takes one or two sentences the member typed (plus, in the import screen, their headline) and returns an editable suggestion: title, description, tags and a budget only if the sentence states one. It saves nothing; the member then saves through `need.upsert` as an unpublished draft. With a model configured the sentence and headline go to the provider (forced `draft_need` tool, output clamped); with none, over the daily model cap, or on any failure, a deterministic rules fallback restates the member's own words. Limited to 20 a day per member. Not available to agents.
+
+## Weekly matches email (optional)
+
+In the Introductions view, **Weekly matches email** turns on one email a week, only when something new matches: possible providers for your published needs and needs you could help with (same data as `connect_new_matches`). It is off by default, human-only (an agent cannot turn it on), lists no contact details, has no tracking, and every email carries a one-click unsubscribe (also sent as `List-Unsubscribe` headers). It is sent by `node src/cli-digest.js --send` (a dry run without `--send`), run weekly from a server timer.

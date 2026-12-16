@@ -21,18 +21,21 @@ function signV4({ method, host, path = "/", query = "", headers = {}, body = "",
   return { ...all, authorization: `AWS4-HMAC-SHA256 Credential=${accessKeyId}/${scope}, SignedHeaders=${names.join(";")}, Signature=${signature}` };
 }
 const oneLine = (s) => String(s).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trim();
+// Only these extra headers may be set, one line each (unsubscribe links for bulk-style mail).
+const ALLOWED_HEADERS = new Set(["List-Unsubscribe", "List-Unsubscribe-Post"]);
+const simpleHeaders = (h) => { const list = Object.entries(h || {}).filter(([k]) => ALLOWED_HEADERS.has(k)).map(([k, v]) => ({ Name: k, Value: oneLine(v) })); return list.length ? { Headers: list } : {}; };
 const ADDRESS = /^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]+$/;
 
 function createSesMailer({ region, accessKeyId, secretAccessKey, from, configurationSet, fetchFn = globalThis.fetch, now = () => new Date(), timeoutMs = 8000 }) {
   const host = `email.${region}.amazonaws.com`, path = "/v2/email/outbound-emails";
   return {
     name: "ses",
-    async send({ to, subject, text, replyTo }) {
+    async send({ to, subject, text, replyTo, headers: extra }) {
       if (!ADDRESS.test(String(to))) throw new Error("invalid recipient");
       const body = JSON.stringify({
         FromEmailAddress: from, Destination: { ToAddresses: [to] },
         ...(replyTo ? { ReplyToAddresses: [replyTo] } : {}), ...(configurationSet ? { ConfigurationSetName: configurationSet } : {}),
-        Content: { Simple: { Subject: { Data: oneLine(subject), Charset: "UTF-8" }, Body: { Text: { Data: String(text), Charset: "UTF-8" } } } }
+        Content: { Simple: { ...simpleHeaders(extra), Subject: { Data: oneLine(subject), Charset: "UTF-8" }, Body: { Text: { Data: String(text), Charset: "UTF-8" } } } }
       });
       const headers = signV4({ method: "POST", host, path, headers: { "content-type": "application/json" }, body, region, service: "ses", accessKeyId, secretAccessKey, date: now() });
       const res = await fetchFn(`https://${host}${path}`, { method: "POST", headers, body, signal: AbortSignal.timeout(timeoutMs) });
