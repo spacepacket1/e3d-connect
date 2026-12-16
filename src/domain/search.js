@@ -258,6 +258,6 @@ function createSearch({ db, clock, profiles, model, limiter, recordUsage }) {
     return { selected: sel };
   }
 
-  return { validatePlan, interpretContext, startSession, runTurn, getSession, listSessions, setSelected, resolveShown, parseRef };
+  return { validatePlan, interpretContext, startSession, runTurn, getSession, listSessions, setSelected, resolveShown, parseRef, retrieveProviders, retrieveNeeds };
 }
 module.exports = { createSearch };

@@ -26,6 +26,7 @@ const { withSuppression } = require("../adapters/suppress-mail");
 const { createProfiles } = require("./profiles");
 const { createPhotos } = require("./photos");
 const { createSearch } = require("./search");
+const { createMatches } = require("./matches");
 const { createIntros } = require("./intros");
 
 const RATE = { inPerMTok: Number(process.env.CONNECT_RATE_IN_USD_PER_MTOK || 0), outPerMTok: Number(process.env.CONNECT_RATE_OUT_USD_PER_MTOK || 0) };
@@ -48,6 +49,7 @@ function createDomain({ pilotClient = createPilotClient(), dbFile = ":memory:", 
       .run(clock.now(), p.accountId, op, p.actor, platformModel ? 1 : 0, inputTokens, outputTokens, platformModel ? cost : 0, source, latencyMs);
   }
   const search = createSearch({ db, clock, profiles, model, limiter, recordUsage });
+  const matches = createMatches({ db, clock, profiles, search, limiter });
   const intros = createIntros({ db, clock, profiles, limiter, mailer, secret, baseUrl });
 
   // ---- delegates --------------------------------------------------------------------------------------------------
@@ -139,6 +141,7 @@ function createDomain({ pilotClient = createPilotClient(), dbFile = ":memory:", 
     "search.start": { scope: "search.run", mutates: true, run: (p, i) => search.startSession(p, i) },
     "search.prompt": { scope: "search.run", mutates: true, run: (p, i, t) => search.runTurn(p, i, t) },
     "search.get": { scope: "search.run", run: (p, i) => search.getSession(p, i) },
+    "match.list": { scope: "search.run", run: (p, i) => matches.list(p, i) },
     "search.list": { scope: "search.run", run: (p) => ({ sessions: search.listSessions(p) }) },
     "search.select": { scope: "search.run", mutates: true, run: (p, i) => search.setSelected(p, i) },
     "intro.request": { scope: "intro.request", mutates: true, idempotent: true, run: (p, i) => intros.request(p, i) },
