@@ -222,6 +222,11 @@ function createApp(domain, { turnstile = envTurnstile(), siteKey = process.env.C
         const result = await domain.executeAsync(principal, m[1], await readBody(req, m[1] === "profile.photo.set" ? PHOTO_BODY : MAX_BODY));
         return send(res, 200, { ok: true, result }, m[1] === "account.delete" ? { "Set-Cookie": sessionCookie("", 0) } : {});
       }
+      if (url.pathname === "/api/digest/unsubscribe" && (req.method === "GET" || req.method === "POST")) { // the signed link is the credential; works without signing in
+        if (req.method === "POST") req.resume();
+        domain.unsubscribeDigest(url.searchParams.get("account") || "", url.searchParams.get("t") || "");
+        return send(res, 200, `<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><link rel="stylesheet" href="/style.css"><body><main class="pub"><div class="card"><h2>You are unsubscribed</h2><p>You will not get the weekly matches email any more. You can turn it back on in your settings.</p></div></main>`);
+      }
       if (url.pathname === "/api/intro/decline" && req.method === "GET") {
         const r = domain.declineByToken(url.searchParams.get("request") || "", url.searchParams.get("t") || "");
         return send(res, 200, `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/style.css"><body><main class="pub"><div class="card"><h2>Request ${esc(r.status)}</h2><p>No contact details were shared.</p></div></main>`);

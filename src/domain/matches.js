@@ -38,8 +38,8 @@ function createMatches({ db, clock, profiles, search, limiter }) {
   }
   const slim = (it, at) => ({ ref: it.ref, kind: it.kind, name: it.name, headline: it.headline || null, reasons: it.reasons.map((r) => ({ text: r.text, basis: r.basis })), unknowns: it.unknowns, visibleSince: at });
 
-  function list(p, input = {}) {
-    if (limiter) { const lim = limiter.take("search_account", p.accountId); if (!lim.ok) { const { E } = require("./errors"); throw E.rateLimited(lim.retryAfterMs, "search rate limit reached"); } }
+  function list(p, input = {}, opts = {}) {
+    if (limiter && !opts.noLimit) { const lim = limiter.take("search_account", p.accountId); if (!lim.ok) { const { E } = require("./errors"); throw E.rateLimited(lim.retryAfterMs, "search rate limit reached"); } }
     const now = clock.now();
     const since = toMs(input.since, now - 14 * DAY);
     const limit = Math.max(1, Math.min(MAX_ITEMS, Number(input.limit) || MAX_ITEMS));

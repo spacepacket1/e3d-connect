@@ -1,6 +1,6 @@
 # Spec: proactive matching, guided first run, introduction reasons, bring-your-own-agent
 
-Status: step 1 (shared matching + `connect_new_matches`) is live. Step 2 (introduction reasons, migration 012) built in PR feat/intro-why; steps 3 to 6 not built. Migration numbers: intro reasons took 012, so the digest tables move to 013. Written 2026-12-16 after reviewing a promoted post about Boardy (boardy.ai), an AI networking assistant. Public facts about Boardy come from press coverage (TechCrunch, Creandum, The Logic); its outcome claims are its own and unverified. This spec copies the lessons, not the product.
+Status: step 1 (matching + `connect_new_matches`) and step 2 (introduction reasons, migration 012) are live. Step 3 (digest preferences, unsubscribe, email, `src/cli-digest.js` dry run, migration 013) is built in PR feat/digest and sends nothing until the weekly timer is installed (step 6). Steps 4 to 6 are not built.
 
 ## What we take from that example (inferences, not measurements)
 
