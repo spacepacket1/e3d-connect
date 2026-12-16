@@ -14,6 +14,7 @@ const COOLING_OFF_MS = 30 * 24 * 3600_000;
 const SHARE_FIELDS = (needIds) => (f) => f === "email" || f === "profile" || (typeof f === "string" && f.startsWith("need:") && needIds.has(f.slice(5)));
 
 function createIntros({ db, clock, profiles, limiter, mailer, secret, baseUrl }) {
+  const why = require("./why").createWhy({ db });
   const now = () => clock.now();
   const acct = (id) => profiles.acct(id);
   const displayOf = (accountId) => {
@@ -70,14 +71,15 @@ function createIntros({ db, clock, profiles, limiter, mailer, secret, baseUrl })
     lim = limiter.take("intro_request_recipient", recipient);
     if (!lim.ok) throw E.cannotSend();
 
+    const matchSnap = why.snapshot({ requesterId: p.accountId, recipientId: recipient, targetNeed, targetProfile: targetNeed ? null : pf });
     const id = newId("ir");
-    db.prepare(`INSERT INTO intro_requests (id, requester_account_id, requested_by_delegate, to_profile_id, recipient_account_id, session_id, need_id, purpose, shared_fields, status, created_at)
-                VALUES (?,?,?,?,?,?,?,?,?,'pending',?)`).run(id, p.accountId, p.delegateId || null, pf.id, recipient, sessionId || null, (targetNeed ? targetNeed.id : needId) || null, text, JSON.stringify(fields), now());
+    db.prepare(`INSERT INTO intro_requests (id, requester_account_id, requested_by_delegate, to_profile_id, recipient_account_id, session_id, need_id, purpose, shared_fields, status, created_at, match_json)
+                VALUES (?,?,?,?,?,?,?,?,?,'pending',?,?)`).run(id, p.accountId, p.delegateId || null, pf.id, recipient, sessionId || null, (targetNeed ? targetNeed.id : needId) || null, text, JSON.stringify(fields), now(), JSON.stringify(matchSnap));
     const decline = buildToken(secret, id);
     const rcpt = acct(recipient);
     // Notice contains the purpose and which fields WOULD be shared; never the requester's contact details.
     mailer.send({ to: rcpt.email, kind: "intro_request", subject: "Someone would like an introduction on E3D-Connect",
-      text: `${displayOf(p.accountId)}${p.actor === "agent" ? ` (through their connected assistant “${p.delegateName}”, acting for them)` : ""} asks for an introduction${targetNeed ? ` about your published need “${String(targetNeed.title).slice(0, 120)}” (they say they can help)` : ""}${pf.kind === "agent" ? ` to your AI agent listing “${pf.display_name}” (you are its sponsor and answer for it)` : ""}: “${text}”\nIf you accept they would share: ${fields.join(", ") || "nothing beyond this message"}.\nReview: ${baseUrl}/#/introductions\nNo contact details are released unless you accept. Decline without logging in: ${baseUrl}/api/intro/decline?request=${id}&t=${decline}`, meta: { requestId: id } }).catch(() => {});
+      text: `${displayOf(p.accountId)}${p.actor === "agent" ? ` (through their connected assistant “${p.delegateName}”, acting for them)` : ""} asks for an introduction${targetNeed ? ` about your published need “${String(targetNeed.title).slice(0, 120)}” (they say they can help)` : ""}${pf.kind === "agent" ? ` to your AI agent listing “${pf.display_name}” (you are its sponsor and answer for it)` : ""}: “${text}”\n${matchSnap.matched ? `Why you were suggested (from declared text, self-reported, unverified): ${matchSnap.points.join(" ")}` : "No declared match was found between your profile or needs and theirs; the reason above is the requester's own."}\nIf you accept they would share: ${fields.join(", ") || "nothing beyond this message"}.\nReview: ${baseUrl}/#/introductions\nNo contact details are released unless you accept. Decline without logging in: ${baseUrl}/api/intro/decline?request=${id}&t=${decline}`, meta: { requestId: id } }).catch(() => {});
     return { requestId: id, status: "pending", requestedBy: p.actor === "agent" ? { agent: p.delegateName, onBehalfOf: p.accountId } : { human: p.accountId } };
   }
 
@@ -92,7 +94,7 @@ function createIntros({ db, clock, profiles, limiter, mailer, secret, baseUrl })
       ...(r.requested_by_delegate ? { requestedByAgentName: (db.prepare("SELECT name FROM agent_delegates WHERE id = ?").get(r.requested_by_delegate) || {}).name || "connected assistant" } : {}) };
     const tp = db.prepare("SELECT kind, display_name FROM profiles WHERE id = ?").get(r.to_profile_id);
     const forAgent = tp && tp.kind === "agent" ? { forAgentProfile: tp.display_name } : {}; // the sponsor decides for their agent's listing
-    if (side === "recipient") return { ...base, ...forAgent, from: displayOf(r.requester_account_id), direction: "incoming" };
+    if (side === "recipient") return { ...base, ...forAgent, whyMatched: (() => { const m = parse(r.match_json, null); return m ? { matched: !!m.matched, points: m.points || [], basis: "declared", note: "Built from declared text only; self-reported, not verified." } : null; })(), from: displayOf(r.requester_account_id), direction: "incoming" };
     return { ...base, to: db.prepare("SELECT display_name FROM profiles WHERE id = ?").get(r.to_profile_id).display_name, toRef: `profile:${r.to_profile_id}`, direction: "outgoing", ...(r.status === "declined" ? { declined: true } : {}) };
   };
   function list(p) {

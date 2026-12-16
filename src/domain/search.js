@@ -12,9 +12,7 @@ const { parse } = require("./profiles");
 
 const INTENTS = new Set(["search", "refine", "explain", "compare", "evidence", "select", "deselect", "clarify"]);
 const MAX_SHOWN = 8;
-const lc = (s) => String(s || "").toLowerCase();
-const words = (s) => lc(s).replace(/[^a-z0-9+#]+/g, " ").split(" ").filter((w) => w.length > 2);
-const stem = (w) => w.replace(/(ing|ed|es|s)$/, "");
+const { lc, matchTerms } = require("../lib/terms");
 
 function createSearch({ db, clock, profiles, model, limiter, recordUsage }) {
   const now = () => clock.now();
@@ -39,11 +37,6 @@ function createSearch({ db, clock, profiles, model, limiter, recordUsage }) {
 
   // ---- retrieval: visibility is enforced here, before scoring --------------------------------------------------------
   function viewerOf(p, canPrivate = false) { const a = profiles.acct(p.accountId); return { accountId: p.accountId, synthetic: a.synthetic, canPrivate }; }
-
-  function matchTerms(kws, hay) {
-    const set = new Set(words(hay).map(stem));
-    return kws.filter((k) => set.has(stem(k)));
-  }
 
   function retrieveProviders(p, criteria) {
     const viewer = viewerOf(p);
